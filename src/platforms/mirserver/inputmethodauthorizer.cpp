@@ -33,3 +33,8 @@ bool qtmir::isTrustedKeyboardInputMethod(pid_t pid)
     const QString binaryPath = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
     return binaryPath == QLatin1String("/usr/bin/fcitx5");
 }
+
+bool qtmir::isTrustedVirtualKeyboard(pid_t pid)
+{
+    return isTrustedInputMethod(pid) || isTrustedKeyboardInputMethod(pid);
+}

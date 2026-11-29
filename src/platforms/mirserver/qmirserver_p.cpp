@@ -193,6 +193,11 @@ inline bool onlyTrustedKeyboardInputMethod(miral::WaylandExtensions::EnableInfo 
 {
     return qtmir::isTrustedKeyboardInputMethod(miral::pid_of(info.app()));
 }
+
+inline bool onlyTrustedVirtualKeyboard(miral::WaylandExtensions::EnableInfo const& info)
+{
+    return qtmir::isTrustedVirtualKeyboard(miral::pid_of(info.app()));
+}
 #endif
 
 void QMirServerPrivate::run(const std::function<void()> &startCallback)
@@ -230,7 +235,9 @@ void QMirServerPrivate::run(const std::function<void()> &startCallback)
     // Hardware keyboard input method (fcitx5): it composes text from the keys it grabs while a text field has
     // the focus, next to the on-screen keyboard, and forwards the keys it does not handle.
     waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_input_method_manager_v2, onlyTrustedKeyboardInputMethod);
-    waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_virtual_keyboard_manager_v1, onlyTrustedKeyboardInputMethod);
+    // The virtual keyboard also for maliit: shown on request for a window without a text field (an X11 program,
+    // a game), the on-screen keyboard types into it as key presses.
+    waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_virtual_keyboard_manager_v1, onlyTrustedVirtualKeyboard);
 #endif
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 28, 0)
     waylandExtensions.enable(miral::WaylandExtensions::ext_data_control_manager_v1);

@@ -28,6 +28,11 @@ bool isTrustedInputMethod(pid_t pid);
 // but not the on-screen keyboard's input-method-v1 and input panel.
 bool isTrustedKeyboardInputMethod(pid_t pid);
 
+// Either input method may type through a virtual keyboard: fcitx5 forwards the
+// keys it does not handle, maliit types into windows without a text field when
+// its keyboard is shown on request.
+bool isTrustedVirtualKeyboard(pid_t pid);
+
 } // namespace qtmir
 
 #endif // QTMIR_INPUTMETHODAUTHORIZER_H

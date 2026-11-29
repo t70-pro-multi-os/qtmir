@@ -1,3 +1,11 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro2) unstable; urgency=medium
+
+  * maliit-server gets the virtual keyboard too: the on-screen keyboard,
+    shown on request for a window without a text field, types into it as
+    key presses.
+
+ -- lexia lim <limlexia@gmail.com>  Mon, 30 Nov 2026 00:04:22 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro1) unstable; urgency=medium
 
   * A hardware keyboard input method: fcitx5 gets input-method-v2 (with
