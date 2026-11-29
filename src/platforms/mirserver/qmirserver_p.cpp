@@ -188,6 +188,11 @@ inline bool onlyTrustedInputMethod(miral::WaylandExtensions::EnableInfo const& i
 {
     return qtmir::isTrustedInputMethod(miral::pid_of(info.app()));
 }
+
+inline bool onlyTrustedKeyboardInputMethod(miral::WaylandExtensions::EnableInfo const& info)
+{
+    return qtmir::isTrustedKeyboardInputMethod(miral::pid_of(info.app()));
+}
 #endif
 
 void QMirServerPrivate::run(const std::function<void()> &startCallback)
@@ -222,6 +227,10 @@ void QMirServerPrivate::run(const std::function<void()> &startCallback)
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 16, 0)
     waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_input_method_v1, onlyTrustedInputMethod);
     waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_input_panel_v1, onlyTrustedInputMethod);
+    // Hardware keyboard input method (fcitx5): it composes text from the keys it grabs while a text field has
+    // the focus, next to the on-screen keyboard, and forwards the keys it does not handle.
+    waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_input_method_manager_v2, onlyTrustedKeyboardInputMethod);
+    waylandExtensions.conditionally_enable(miral::WaylandExtensions::zwp_virtual_keyboard_manager_v1, onlyTrustedKeyboardInputMethod);
 #endif
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 28, 0)
     waylandExtensions.enable(miral::WaylandExtensions::ext_data_control_manager_v1);

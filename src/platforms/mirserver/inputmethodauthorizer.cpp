@@ -26,3 +26,10 @@ bool qtmir::isTrustedInputMethod(pid_t pid)
     return binaryPath == QLatin1String("/usr/bin/maliit-server")
         || binaryPath == QLatin1String("/usr/bin/maliit6-server");
 }
+
+bool qtmir::isTrustedKeyboardInputMethod(pid_t pid)
+{
+    // Same brute-force check as above
+    const QString binaryPath = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+    return binaryPath == QLatin1String("/usr/bin/fcitx5");
+}

@@ -1,3 +1,10 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro1) unstable; urgency=medium
+
+  * A hardware keyboard input method: fcitx5 gets input-method-v2 (with
+    its keyboard grab) and a virtual keyboard, and is no application.
+
+ -- lexia lim <limlexia@gmail.com>  Sun, 29 Nov 2026 13:57:11 +0900
+
 qtmir (0.7.2) unstable; urgency=medium
 
   * Upstream-provided Debian package for qtmir. See upstream ChangeLog

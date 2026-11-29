@@ -598,9 +598,10 @@ void ApplicationManager::authorizeSession(const pid_t pid, bool &authorized)
         return;
     }
 
-    // We want to match both "maliit-server" and "/usr/bin/maliit-server"
+    // We want to match both "maliit-server" and "/usr/bin/maliit-server"; fcitx5,
+    // the hardware keyboard input method, is no application either
     QRegularExpression isMaliitOrQtWebProess(
-        QStringLiteral("((^|/)maliit6?-server|qt5/libexec/QtWebProcess)$"));
+        QStringLiteral("((^|/)maliit6?-server|(^|/)fcitx5|qt5/libexec/QtWebProcess)$"));
 
     if (isMaliitOrQtWebProess.match(argv0).hasMatch()) {
         authorized = true;

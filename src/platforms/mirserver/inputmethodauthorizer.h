@@ -23,6 +23,11 @@ namespace qtmir {
 
 bool isTrustedInputMethod(pid_t pid);
 
+// An input method for hardware keyboards (fcitx5), allowed input-method-v2 with
+// its keyboard grab and a virtual keyboard to forward the keys it does not handle,
+// but not the on-screen keyboard's input-method-v1 and input panel.
+bool isTrustedKeyboardInputMethod(pid_t pid);
+
 } // namespace qtmir
 
 #endif // QTMIR_INPUTMETHODAUTHORIZER_H
