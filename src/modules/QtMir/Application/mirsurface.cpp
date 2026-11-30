@@ -914,6 +914,11 @@ void MirSurface::touchEvent(Qt::KeyboardModifiers mods,
 #endif
 {
     auto ev = EventBuilder::instance()->makeMirEvent(mods, touchPoints, touchPointStates, timestamp);
+    if (mir_input_event_get_type(mir_event_get_input_event(ev.get())) == mir_input_event_type_pointer) {
+        // A pen's tip comes back as a pointer event of the tool (see EventBuilder)
+        m_controller->deliverPointerEvent(m_window, reinterpret_cast<MirPointerEvent const*>(ev.get()));
+        return;
+    }
     auto ev1 = reinterpret_cast<MirTouchEvent const*>(ev.get());
     m_controller->deliverTouchEvent(m_window, ev1);
 }

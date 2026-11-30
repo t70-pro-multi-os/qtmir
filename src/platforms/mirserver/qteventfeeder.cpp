@@ -31,6 +31,8 @@
 #include <QEventPoint>
 #else
 #include <QTouchDevice>
+
+#include <miroil/event_builder.h>
 #include <QTextCodec>
 #endif
 
@@ -490,6 +492,28 @@ QtEventFeeder::QtEventFeeder(QtEventFeeder::QtWindowSystemInterface *windowSyste
             QTouchDevice::NormalizedPosition);
 #endif
     mQtWindowSystem->registerTouchDevice(mTouchDevice);
+
+    // A pen's tip touches through a device of its own
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    mPenDevice = new QPointingDevice(
+        QStringLiteral("qtmir-pen"), 2,
+        QInputDevice::DeviceType::TouchScreen,
+        QPointingDevice::PointerType::Pen,
+        QPointingDevice::Capability::Position | QPointingDevice::Capability::Area |
+        QPointingDevice::Capability::Pressure | QPointingDevice::Capability::NormalizedPosition,
+        1 /*maxPoints*/, 0 /*buttonCount*/,
+        QString() /*seatName*/, QPointingDeviceUniqueId(), this);
+#else
+    auto const penDevice = new QTouchDevice();
+    penDevice->setName(QStringLiteral("qtmir-pen"));
+    penDevice->setType(QTouchDevice::TouchScreen);
+    penDevice->setCapabilities(
+            QTouchDevice::Position | QTouchDevice::Area | QTouchDevice::Pressure |
+            QTouchDevice::NormalizedPosition);
+    penDevice->setMaximumTouchPoints(1);
+    mPenDevice = penDevice;
+#endif
+    mQtWindowSystem->registerTouchDevice(mPenDevice);
 }
 
 QtEventFeeder::~QtEventFeeder()
@@ -580,6 +604,13 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
     auto absolute = QPointF(mir_pointer_event_axis_value(pev, mir_pointer_axis_x),
                             mir_pointer_event_axis_value(pev, mir_pointer_axis_y));
 
+#ifdef MIROIL_HAS_TABLET_TOOL
+    if (miroil::tablet_tool_state(pev)) {
+        dispatchTabletTool(pev, timestamp.count(), absolute, modifiers);
+        return;
+    }
+#endif
+
     switch (action) {
     case mir_pointer_action_button_up:
     case mir_pointer_action_button_down:
@@ -631,6 +662,57 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
     default:
         qCDebug(QTMIR_MIR_INPUT) << "Unrecognized pointer event";
     }
+}
+
+void QtEventFeeder::dispatchTabletTool(const MirPointerEvent *pev, ulong timestamp,
+                                       const QPointF &absolute, Qt::KeyboardModifiers modifiers)
+{
+#ifdef MIROIL_HAS_TABLET_TOOL
+    auto const tool = miroil::tablet_tool_state(pev).value();
+    const bool touching = tool.tip_down && tool.in_proximity;
+
+    if (touching || mPenTouching) {
+        QWindow *window = (mPenTouching && mPenWindow) ? mPenWindow.data()
+                                                       : mQtWindowSystem->getWindowForPoint(absolute.toPoint());
+        if (window) {
+            const QRect geometry = window->geometry();
+            QWindowSystemInterface::TouchPoint touchPoint;
+            touchPoint.id = qtmir::penTouchId;
+            touchPoint.normalPosition = QPointF(absolute.x() / geometry.width(), absolute.y() / geometry.height());
+            touchPoint.area = QRectF(absolute.x() - 0.5, absolute.y() - 0.5, 1, 1);
+            touchPoint.pressure = tool.pressure;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            touchPoint.state = !mPenTouching ? QEventPoint::State::Pressed
+                             : !touching ? QEventPoint::State::Released
+                             : QEventPoint::State::Updated;
+#else
+            touchPoint.state = !mPenTouching ? Qt::TouchPointPressed
+                             : !touching ? Qt::TouchPointReleased
+                             : Qt::TouchPointMoved;
+            touchPoint.flags = QTouchEvent::TouchPoint::Pen;
+#endif
+            QList<QWindowSystemInterface::TouchPoint> touchPoints{touchPoint};
+            mQtWindowSystem->handleTouchEvent(window, timestamp, mPenDevice, touchPoints);
+            mPenWindow = window;
+        }
+        mPenTouching = touching;
+    } else if (tool.in_proximity) {
+        // Hovering: Qt turns the moves into hover events of the items under the pen
+        QWindowSystemInterface::handleMouseEvent(nullptr, timestamp, absolute, absolute,
+            Qt::NoButton, Qt::NoButton, QEvent::MouseMove, modifiers);
+        mPenWindow = mQtWindowSystem->getWindowForPoint(absolute.toPoint());
+    }
+
+    if (!tool.in_proximity && mPenInProximity && !mPenTouching && mPenWindow) {
+        // Leaving: a move off the window, so the items the pen was over get a hover leave
+        QWindowSystemInterface::handleMouseEvent(mPenWindow.data(), timestamp, QPointF(-1, -1),
+            QPointF(mPenWindow->mapToGlobal(QPoint(-1, -1))),
+            Qt::NoButton, Qt::NoButton, QEvent::MouseMove, modifiers);
+    }
+    mPenInProximity = tool.in_proximity;
+#else
+    Q_UNUSED(pev) Q_UNUSED(timestamp) Q_UNUSED(absolute) Q_UNUSED(modifiers)
+#endif
 }
 
 void QtEventFeeder::dispatchKey(const MirKeyboardEvent *kev)

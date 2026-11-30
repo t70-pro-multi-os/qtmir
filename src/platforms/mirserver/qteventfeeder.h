@@ -20,6 +20,8 @@
 #include "mirtoolkitevent.h"
 
 #include <QObject>
+#include <QPointer>
+#include <QWindow>
 #include <qpa/qwindowsysteminterface.h>
 
 #include <memory>
@@ -84,6 +86,19 @@ private:
     void sendActiveTouchRelease(QWindow *window, ulong timestamp, int id);
 
     QString touchesToString(const QList<struct QWindowSystemInterface::TouchPoint> &points);
+
+    /// A pen (a tablet tool): its tip as a touch of the pen's touch device,
+    /// hovering as mouse moves, and leaving as a move off the window
+    void dispatchTabletTool(MirPointerEvent const* event, ulong timestamp,
+                            QPointF const& absolute, Qt::KeyboardModifiers modifiers);
+    bool mPenTouching{false};
+    bool mPenInProximity{false};
+    QPointer<QWindow> mPenWindow;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QPointingDevice *mPenDevice{nullptr};
+#else
+    QTouchDevice *mPenDevice{nullptr};
+#endif
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     const QPointingDevice *mTouchDevice;

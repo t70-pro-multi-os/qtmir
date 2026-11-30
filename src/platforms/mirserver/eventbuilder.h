@@ -31,6 +31,10 @@
 
 namespace qtmir {
 
+/// The id of the pen's touch point (the tip of a tablet tool) in Qt's touch
+/// events; the pen has a touch device of its own
+constexpr int penTouchId = 0x7ffffffe;
+
 /*
     Creates Mir input events out of Qt input events
 

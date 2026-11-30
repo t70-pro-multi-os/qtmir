@@ -24,6 +24,9 @@
 #include <QDebug>
 
 #include <mir/version.h>
+#ifdef MIROIL_HAS_TABLET_TOOL
+#include <linux/input-event-codes.h>
+#endif
 
 namespace {
 
@@ -135,6 +138,9 @@ mir::EventUPtr EventBuilder::makeMirEvent(QInputEvent *qtEvent, int x, int y, Mi
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 17, 0)
     std::vector<uint8_t> cookie{};
 #endif
+#ifdef MIROIL_HAS_TABLET_TOOL
+    std::optional<mir::events::TabletToolState> tabletTool;
+#endif
 
     // Timestamp will be zero in case of synthetic events. Particularly synthetic QHoverEvents caused
     // by item movement under a stationary mouse pointer.
@@ -144,6 +150,9 @@ mir::EventUPtr EventBuilder::makeMirEvent(QInputEvent *qtEvent, int x, int y, Mi
             relativeX = eventInfo->relative_x;
             relativeY = eventInfo->relative_y;
             deviceId = eventInfo->device_id;
+#ifdef MIROIL_HAS_TABLET_TOOL
+            tabletTool = eventInfo->tablet_tool;
+#endif
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 17, 0)
             cookie = eventInfo->cookie;
 #endif
@@ -153,8 +162,14 @@ mir::EventUPtr EventBuilder::makeMirEvent(QInputEvent *qtEvent, int x, int y, Mi
     }
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    return make_pointer_event(deviceId, timestamp, modifiers, action,
+    auto ev = make_pointer_event(deviceId, timestamp, modifiers, action,
                       buttons, x, y, 0 /*hscroll*/, 0 /*vscroll*/, relativeX, relativeY);
+#ifdef MIROIL_HAS_TABLET_TOOL
+    // A pen hovering over the surface (or leaving it): with the tool's state
+    if (tabletTool)
+        miroil::set_tablet_tool_state(*ev, tabletTool);
+#endif
+    return ev;
 #else
     return make_pointer_event(deviceId, timestamp, cookie, modifiers, action,
                       buttons, x, y, 0 /*hscroll*/, 0 /*vscroll*/, relativeX, relativeY);
@@ -257,6 +272,10 @@ mir::EventUPtr EventBuilder::makeMirEvent(Qt::KeyboardModifiers qmods,
     std::vector<uint8_t> cookie{};
 #endif
 
+#ifdef MIROIL_HAS_TABLET_TOOL
+    std::optional<mir::events::TabletToolState> tabletTool;
+#endif
+
     if (qtTimestamp != 0) {
         auto eventInfo = find_info(qtTimestamp);
         if (eventInfo) {
@@ -264,12 +283,50 @@ mir::EventUPtr EventBuilder::makeMirEvent(Qt::KeyboardModifiers qmods,
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 17, 0)
             cookie = eventInfo->cookie;
 #endif
+#ifdef MIROIL_HAS_TABLET_TOOL
+            tabletTool = eventInfo->tablet_tool;
+#endif
         } else {
             qCWarning(QTMIR_MIR_INPUT) << "EventBuilder::makeMirEvent didn't find EventInfo with timestamp" << qtTimestamp;
         }
     }
 
     auto modifiers = getMirModifiersFromQt(qmods);
+
+#ifdef MIROIL_HAS_TABLET_TOOL
+    // The pen's tip: back to a pointer event of the tool, with its state, for
+    // the tablet protocol (or a touch, for clients without it)
+    if (tabletTool) {
+        for (auto const& touchPoint : qtTouchPoints) {
+            if (touchPoint.id() != penTouchId)
+                continue;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const bool pressed = touchPoint.state() == QEventPoint::State::Pressed;
+            const bool released = touchPoint.state() == QEventPoint::State::Released;
+            const QPointF pos = touchPoint.position();
+#else
+            const bool pressed = touchPoint.state() == Qt::TouchPointPressed;
+            const bool released = touchPoint.state() == Qt::TouchPointReleased;
+            const QPointF pos = touchPoint.pos();
+#endif
+            MirPointerButtons buttons = 0;
+            if (tabletTool->tip_down)
+                buttons |= mir_pointer_button_primary;
+            for (auto const button : tabletTool->pressed_buttons)
+                buttons |= (button == BTN_STYLUS) ? mir_pointer_button_secondary :
+                           (button == BTN_STYLUS2) ? mir_pointer_button_tertiary :
+                           mir_pointer_button_back;
+            auto ev = make_pointer_event(deviceId,
+                uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(qtTimestamp)),
+                modifiers,
+                pressed ? mir_pointer_action_button_down :
+                released ? mir_pointer_action_button_up : mir_pointer_action_motion,
+                buttons, pos.x(), pos.y(), 0, 0, 0, 0);
+            miroil::set_tablet_tool_state(*ev, tabletTool);
+            return ev;
+        }
+    }
+#endif
     auto ev = make_touch_event(deviceId, uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(qtTimestamp)),
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
                                modifiers);

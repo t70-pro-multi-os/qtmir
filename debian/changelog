@@ -1,3 +1,15 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro5) unstable; urgency=medium
+
+  * Tablet tools (pens) with Mir 2's tool state: the tip reaches Lomiri's
+    scene as a touch of a pen touch device of its own, hovering as mouse
+    moves and leaving as a move off the window, so the shell's gestures
+    work with the pen; the surface under the pen gets the events back as
+    pointer events with the tool's state (miroil::set_tablet_tool_state),
+    which Mir's Wayland frontend gives to clients through the tablet
+    protocol.
+
+ -- lexia lim <limlexia@gmail.com>  Mon, 30 Nov 2026 22:50:00 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro4) unstable; urgency=medium
 
   * Protected client buffers shown at another size than their buffer's
