@@ -17,6 +17,9 @@
 #ifndef QTMIR_PLATFORMSCREEN_H
 #define QTMIR_PLATFORMSCREEN_H
 
+#include "clientbufferpassthrough.h"
+#include <vector>
+
 // Qt
 #include <QObject>
 #include <QScopedPointer>
@@ -136,6 +139,10 @@ protected:
     void setMirDisplayBuffer(mir::graphics::DisplayBuffer *, mir::graphics::DisplaySyncGroup *);
 #endif
     void swapBuffers();
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    // Client buffers for the host to show below this frame (see clientbufferpassthrough.h).
+    void passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements);
+#endif
     void makeCurrent();
     void doneCurrent();
 

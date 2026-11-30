@@ -17,6 +17,10 @@
 #ifndef MIRSURFACEITEM_H
 #define MIRSURFACEITEM_H
 
+#include "clientbufferpassthrough.h"
+#include <QRect>
+class QSGTexture;
+
 #include <memory>
 #include <optional>
 
@@ -94,6 +98,12 @@ public:
 #endif
 
     struct TexturePlacement { QRectF targetRect; QRectF subSourceRect; };
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    // Whether the texture is a client buffer for the host to show instead
+    // (clientbufferpassthrough.h), and where in window pixels.
+    bool passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
+                              QRect *windowPixels) const;
+#endif
     // Maps one renderable extent (surface units, relative to the surface top-left)
     // into item coordinates and crops it to itemRect. False when nothing is visible,
     // in which case no node is created for it.

@@ -16,6 +16,7 @@
 
 // local
 #include "platformscreen.h"
+#include <mir/graphics/buffer.h>
 #include "logging.h"
 #include "nativeinterface.h"
 #include "screensmodel.h"
@@ -531,6 +532,31 @@ void PlatformScreen::setMirDisplayBuffer(mir::graphics::DisplayBuffer *buffer, m
     // This operation should only be performed while rendering is stopped
     m_renderTarget = as_render_target(buffer);
     m_displayGroup = group;
+}
+#endif
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+void PlatformScreen::passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements)
+{
+    auto const sink = m_displaySink
+        ? m_displaySink->acquire_compatible_allocator<mir::graphics::ClientBufferPassthroughSink>()
+        : nullptr;
+    /* Every frame, also with none, so that the host stops showing the last ones. */
+    if (sink && sink->pass_below(elements))
+        return;
+    if (elements.empty())
+        return;
+
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        qCWarning(QTMIR_SCREENS) << "The host cannot show passed-through client buffers; their holes stay empty";
+    }
+    /* Not shown, but the clients must not wait for a frame callback forever. */
+    for (auto const &e : elements) {
+        if (auto const p = dynamic_cast<mir::graphics::ClientBufferPassthrough*>(e.buffer->native_buffer_base()))
+            p->consumed();
+    }
 }
 #endif
 

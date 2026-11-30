@@ -15,6 +15,7 @@
  */
 
 #include "screenplatformwindow.h"
+#include "clientbufferpassthrough.h"
 #include "platformscreen.h"
 
 // Mir
@@ -78,6 +79,9 @@ ScreenPlatformWindow::ScreenPlatformWindow(QWindow *window, bool exposed)
 ScreenPlatformWindow::~ScreenPlatformWindow()
 {
     DEBUG_MSG << "()";
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    qtmir::ClientBufferPassthrough::instance().forget(window());
+#endif
     disconnect(static_cast<PlatformScreen *>(screen()), &PlatformScreen::primaryWindowChanged, this, 0);
     if (screen())
         static_cast<PlatformScreen *>(screen())->removeWindow(this);
@@ -204,6 +208,11 @@ void ScreenPlatformWindow::setScreen(QPlatformScreen *newScreen)
 void ScreenPlatformWindow::swapBuffers()
 {
     auto scrn = static_cast<PlatformScreen *>(screen());
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    // The buffers this frame's holes are for, shown by the host below it.
+    if (scrn && qtmir::ClientBufferPassthrough::enabled())
+        scrn->passBelow(qtmir::ClientBufferPassthrough::instance().take(window()));
+#endif
     if (scrn) scrn->swapBuffers();
 }
 

@@ -47,6 +47,15 @@
 #endif
 #include <QTimer>
 #include <QSGTexture>
+#include <QSGFlatColorMaterial>
+#include <QSGGeometry>
+#include <QSGGeometryNode>
+
+#include "clientbufferpassthrough.h"
+#include "mirbuffersgtexture.h"
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+#include <mir/graphics/buffer.h>
+#endif
 #include <QRunnable>
 
 namespace qtmir {
@@ -78,6 +87,61 @@ QSGDefaultInternalImageNode *createImageNode(QQuickWindow *window)
     node->setVerticalWrapMode(QSGTexture::ClampToEdge);
     return node;
 }
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+/* Transparent pixels wherever it is, over whatever lies below (a flat colour
+ * drawn without blending): the hole the host compositor shows a
+ * passed-through client buffer in, below the shell's frame. */
+class HoleMaterial : public QSGFlatColorMaterial
+{
+public:
+    HoleMaterial()
+    {
+        setColor(Qt::transparent);
+        setFlag(QSGMaterial::Blending, false);
+    }
+};
+
+class PassthroughHoleNode : public QSGGeometryNode
+{
+public:
+    PassthroughHoleNode() :
+        m_geometry(QSGGeometry::defaultAttributes_Point2D(), 4)
+    {
+        setGeometry(&m_geometry);
+        setMaterial(&m_material);
+        // preprocess() runs each frame the node is rendered (not when hidden)
+        setFlag(QSGNode::UsePreprocess);
+    }
+
+    void set(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer,
+             QRectF const &rect, QRect const &windowPixels)
+    {
+        m_window = window;
+        m_buffer = buffer;
+        m_windowPixels = windowPixels;
+        if (rect != m_rect) {
+            m_rect = rect;
+            QSGGeometry::updateRectGeometry(&m_geometry, rect);
+            markDirty(QSGNode::DirtyGeometry);
+        }
+    }
+
+    void preprocess() override
+    {
+        if (m_window && m_buffer)
+            ClientBufferPassthrough::instance().offer(m_window, m_buffer, m_windowPixels);
+    }
+
+private:
+    QSGGeometry m_geometry;
+    HoleMaterial m_material;
+    QWindow *m_window{nullptr};
+    std::shared_ptr<mir::graphics::Buffer> m_buffer;
+    QRectF m_rect;
+    QRect m_windowPixels;
+};
+#endif
 
 } // namespace {
 
@@ -291,18 +355,46 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
     const unsigned int frameNumber = m_surface->currentFrameNumber(userId);
     const bool frameAdvanced = !m_lastFrameNumberRendered || *m_lastFrameNumberRendered != frameNumber;
 
+    // Puts a new node in the place of child (or at the end), dropping child.
+    auto const replace = [root](QSGNode *&child, QSGNode *node) {
+        if (child) {
+            root->insertChildNodeBefore(node, child);
+            QSGNode *next = child->nextSibling();
+            root->removeChildNode(child);
+            delete child;
+            child = next;
+        } else {
+            root->appendChildNode(node);
+        }
+    };
+
     QSGNode *child = root->firstChild();
     for (auto const &p : painted) {
-        QSGDefaultInternalImageNode *node;
-        if (child) {
-            node = static_cast<QSGDefaultInternalImageNode*>(child);
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+        QRect windowPixels;
+        if (passThroughPlacement(p.texture, p.placement, &windowPixels)) {
+            // Not drawn: a hole the host shows the buffer in (protected video).
+            auto *hole = dynamic_cast<PassthroughHoleNode*>(child);
+            if (hole) {
+                child = child->nextSibling();
+            } else {
+                hole = new PassthroughHoleNode;
+                replace(child, hole);
+            }
+            hole->set(window(), static_cast<MirBufferSGTexture*>(p.texture)->buffer(),
+                      p.placement.targetRect, windowPixels);
+            continue;
+        }
+#endif
+        auto *node = dynamic_cast<QSGDefaultInternalImageNode*>(child);
+        if (node) {
             if (frameAdvanced) {
                 node->markDirty(QSGNode::DirtyMaterial);
             }
             child = child->nextSibling();
         } else {
             node = createImageNode(window());
-            root->appendChildNode(node);
+            replace(child, node);
         }
 
         // texture is kept alive by m_subSurfaceTextures below
@@ -331,6 +423,40 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 
     return root;
 }
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
+                                          QRect *windowPixels) const
+{
+    auto const mirTexture = dynamic_cast<MirBufferSGTexture*>(texture);
+    if (!mirTexture || !canPassThrough(mirTexture->buffer()) || !window())
+        return false;
+
+    // Only whole and unscaled, upright: the host shows the buffer as it is.
+    auto const &sub = placement.subSourceRect;
+    if (!qFuzzyIsNull(sub.x()) || !qFuzzyIsNull(sub.y()) ||
+            !qFuzzyCompare(sub.width(), 1.0) || !qFuzzyCompare(sub.height(), 1.0))
+        return false;
+
+    auto const &rect = placement.targetRect;
+    QPointF const topLeft = mapToScene(rect.topLeft());
+    QPointF const topRight = mapToScene(rect.topRight());
+    QPointF const bottomLeft = mapToScene(rect.bottomLeft());
+    if (!qFuzzyCompare(topLeft.y() + 1, topRight.y() + 1) || !qFuzzyCompare(topLeft.x() + 1, bottomLeft.x() + 1) ||
+            topRight.x() <= topLeft.x() || bottomLeft.y() <= topLeft.y())
+        return false;
+
+    qreal const dpr = window()->effectiveDevicePixelRatio();
+    QRect const pixels(qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr),
+                       qRound((topRight.x() - topLeft.x()) * dpr), qRound((bottomLeft.y() - topLeft.y()) * dpr));
+    auto const bufferSize = mirTexture->buffer()->size();
+    if (pixels.width() != bufferSize.width.as_int() || pixels.height() != bufferSize.height.as_int())
+        return false;
+
+    *windowPixels = pixels;
+    return true;
+}
+#endif
 
 void MirSurfaceItem::mousePressEvent(QMouseEvent *event)
 {
