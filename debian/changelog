@@ -1,10 +1,19 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro4) unstable; urgency=medium
+
+  * Protected client buffers shown at another size than their buffer's
+    (full-screen playback) go through too: the host scales them (Mir 2
+    patch 4003 with lomiri-system-compositor's wp_viewporter). Still only
+    whole, upright ones; off unless Mir's client buffer pass-through is on.
+
+ -- lexia lim <limlexia@gmail.com>  Mon, 30 Nov 2026 22:37:06 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro3) unstable; urgency=medium
 
   * Protected client buffers (a secure video decoder's output, which the GPU
     may not read) are not drawn: the item leaves a transparent hole, and
     the buffer goes to the host compositor to show below Lomiri's frame
     (Mir's ClientBufferPassthroughSink, on an overlay plane there). Only
-    whole, upright ones (scaled by the host); off unless Mir's client buffer
+    whole, unscaled, upright ones; off unless Mir's client buffer
     pass-through is on (the system compositor's switch,
     /var/lib/lomiri-system-compositor/hwc2-device-composition).
 
