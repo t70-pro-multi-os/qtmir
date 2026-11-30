@@ -432,7 +432,8 @@ bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement 
     if (!mirTexture || !canPassThrough(mirTexture->buffer()) || !window())
         return false;
 
-    // Only whole and unscaled, upright: the host shows the buffer as it is.
+    // Only whole and upright: the host shows the whole buffer, scaled to its
+    // place (Mir refuses scaled ones when the host cannot scale).
     auto const &sub = placement.subSourceRect;
     if (!qFuzzyIsNull(sub.x()) || !qFuzzyIsNull(sub.y()) ||
             !qFuzzyCompare(sub.width(), 1.0) || !qFuzzyCompare(sub.height(), 1.0))
@@ -449,8 +450,7 @@ bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement 
     qreal const dpr = window()->effectiveDevicePixelRatio();
     QRect const pixels(qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr),
                        qRound((topRight.x() - topLeft.x()) * dpr), qRound((bottomLeft.y() - topLeft.y()) * dpr));
-    auto const bufferSize = mirTexture->buffer()->size();
-    if (pixels.width() != bufferSize.width.as_int() || pixels.height() != bufferSize.height.as_int())
+    if (pixels.isEmpty())
         return false;
 
     *windowPixels = pixels;
