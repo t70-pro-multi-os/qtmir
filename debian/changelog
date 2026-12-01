@@ -1,4 +1,4 @@
-qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro8) unstable; urgency=medium
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; urgency=medium
 
   * Video with Mir on the display hardware (graphics mode K; nested in
     lomiri-system-compositor, mode H, nothing is drawn or handed on
@@ -27,7 +27,25 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro8) unstable; u
     it draws for protected buffers (rendered; needs a display, such as
     xvfb-run with Mesa's software renderer).
 
- -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 02:10:00 +0900
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 08:00:00 +0900
+
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro8) unstable; urgency=medium
+
+  * The system compositor services' bus names follow the display. On a
+    display manager's local seat (lightdm without lomiri-system-compositor)
+    the Lomiri greeter and each session run a Mir server of their own, and
+    the one in the seat's active session has the names: an instance takes
+    them when its Mir server starts or resumes, also from an instance that
+    still has them (a greeter that is slow to stop), lets the next one take
+    them the same way, and releases them when Mir pauses (the seat switched
+    to another session's VT) or stops. It follows the bus' NameAcquired and
+    NameLost, acts only while it is active and holds the name, and logs
+    each change.
+  * The bus policy lets lightdm, the greeter's user, own the names as well,
+    so the power key and repowerd's screen blanking work at the login
+    screen.
+
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 00:30:00 +0900
 
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro7) unstable; urgency=medium
 
