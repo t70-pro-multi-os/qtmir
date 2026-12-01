@@ -48,6 +48,10 @@ const QString inputName = QStringLiteral("com.lomiri.SystemCompositor.Input");
 const QString inputPath = QStringLiteral("/com/lomiri/SystemCompositor/Input");
 const QString inputInterface = QStringLiteral("com.lomiri.SystemCompositor.Input");
 
+const QString busName = QStringLiteral("org.freedesktop.DBus");
+const QString busPath = QStringLiteral("/org/freedesktop/DBus");
+const QString busInterface = QStringLiteral("org.freedesktop.DBus");
+
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 const QString introspectableInterface = QStringLiteral("org.freedesktop.DBus.Introspectable");
 const QString peerInterface = QStringLiteral("org.freedesktop.DBus.Peer");
@@ -57,7 +61,14 @@ const QString activeOutputsProperty = QStringLiteral("ActiveOutputs");
 // arguments of the wrong type, with org.freedesktop.DBus.Error.Failed.
 const QString failedError = QStringLiteral("org.freedesktop.DBus.Error.Failed");
 
-const QString connectionName = QStringLiteral("qtmir-system-compositor");
+const QStringList serviceNames{displayName, inputName, powerButtonName, userActivityName};
+
+// A call that reaches an instance that does not hold the name: sent to the
+// connection itself, or under way while the name went to another instance.
+const QString notActiveError = QStringLiteral("Not the system compositor of the active session");
+
+// Every instance has a connection of its own.
+const QString connectionNamePrefix = QStringLiteral("qtmir-system-compositor-");
 constexpr int replyTimeoutMs = 750;
 
 // The interfaces' own parts of lomiri-system-compositor's introspection
@@ -171,12 +182,13 @@ void qtmir::SystemCompositorDBus::start()
 
     // A private bus for trying it out without the system bus policy.
     const QString address = qEnvironmentVariable("QTMIR_SYSTEM_COMPOSITOR_BUS");
+    m_connectionName = connectionNamePrefix + QString::number(quintptr(this), 16);
     m_connection = address.isEmpty()
-        ? QDBusConnection::connectToBus(QDBusConnection::SystemBus, connectionName)
-        : QDBusConnection::connectToBus(address, connectionName);
+        ? QDBusConnection::connectToBus(QDBusConnection::SystemBus, m_connectionName)
+        : QDBusConnection::connectToBus(address, m_connectionName);
     if (!m_connection.isConnected()) {
         qCWarning(QTMIR_SYSTEM_COMPOSITOR) << "No system bus connection:" << m_connection.lastError().message();
-        QDBusConnection::disconnectFromBus(connectionName);
+        QDBusConnection::disconnectFromBus(m_connectionName);
         return;
     }
     m_connected = true;
@@ -196,26 +208,22 @@ void qtmir::SystemCompositorDBus::start()
         }
     }
 
-    // As lomiri-system-compositor: the names are taken only once the
-    // objects behind them answer, and not queued behind another owner (in a
-    // nested session, lomiri-system-compositor itself).
-    for (const QString &name : {displayName, inputName, powerButtonName, userActivityName}) {
-        const QDBusReply<QDBusConnectionInterface::RegisterServiceReply> registration =
-            m_connection.interface()->registerService(name,
-                                                      QDBusConnectionInterface::DontQueueService,
-                                                      QDBusConnectionInterface::DontAllowReplacement);
-        if (registration.isValid() && registration.value() == QDBusConnectionInterface::ServiceRegistered) {
-            m_ownedNames.append(name);
-        } else {
-            qCWarning(QTMIR_SYSTEM_COMPOSITOR) << "Could not own" << name << ":"
-                << (registration.isValid() ? QStringLiteral("taken by another connection")
-                                           : registration.error().message());
-        }
+    // The names held are what the bus says: NameAcquired after a request of
+    // this instance was granted, NameLost after it released a name or another
+    // instance took it over. Delivered to this object in the order the bus
+    // sent them, as the calls for the objects are: a call that the bus routed
+    // here by a name comes after that name's NameAcquired.
+    if (!m_connection.connect(busName, busPath, busInterface, QStringLiteral("NameAcquired"),
+                              this, SLOT(nameAcquired(QString)))
+            || !m_connection.connect(busName, busPath, busInterface, QStringLiteral("NameLost"),
+                                     this, SLOT(nameLost(QString)))) {
+        qCWarning(QTMIR_SYSTEM_COMPOSITOR) << "Could not follow the bus names:" << m_connection.lastError().message();
     }
-    qCInfo(QTMIR_SYSTEM_COMPOSITOR) << "System compositor services on the bus:" << m_ownedNames;
 
-    // lomiri-system-compositor announces the outputs once it starts.
-    emitActiveOutputs();
+    // As lomiri-system-compositor: the names are taken only once the
+    // objects behind them answer.
+    if (m_active)
+        requestNames();
 }
 
 void qtmir::SystemCompositorDBus::stop()
@@ -224,20 +232,109 @@ void qtmir::SystemCompositorDBus::stop()
     if (!m_connected)
         return;
 
-    for (const QString &name : std::as_const(m_ownedNames))
-        m_connection.unregisterService(name);
+    // NameLost is not waited for.
+    m_active = false;
+    m_connection.disconnect(busName, busPath, busInterface, QStringLiteral("NameAcquired"),
+                            this, SLOT(nameAcquired(QString)));
+    m_connection.disconnect(busName, busPath, busInterface, QStringLiteral("NameLost"),
+                            this, SLOT(nameLost(QString)));
+    if (!m_ownedNames.isEmpty())
+        qCInfo(QTMIR_SYSTEM_COMPOSITOR).noquote() << "Stopping, releasing" << m_ownedNames.join(QLatin1Char(' '));
+    releaseNames();
     m_ownedNames.clear();
+    m_releasedNames.clear();
     for (const QString &path : std::as_const(m_objectPaths))
         m_connection.unregisterObject(path);
     m_objectPaths.clear();
 
-    QDBusConnection::disconnectFromBus(connectionName);
+    QDBusConnection::disconnectFromBus(m_connectionName);
     m_connected = false;
+}
+
+void qtmir::SystemCompositorDBus::setActive(bool active)
+{
+    m_active = active;
+
+    if (active) {
+        // Also when no pause was reported before (Mir's pause failed half-way,
+        // or its session was not in the foreground when it started), and
+        // another instance has taken the names meanwhile.
+        qCInfo(QTMIR_SYSTEM_COMPOSITOR) << "Mir drives the display again: taking the system compositor services' names";
+        requestNames();
+    } else {
+        qCInfo(QTMIR_SYSTEM_COMPOSITOR) << "Mir is paused (the seat switched to another session):"
+                                           " releasing the system compositor services' names";
+        flushPendingReplies();
+        releaseNames();
+    }
+}
+
+void qtmir::SystemCompositorDBus::requestNames()
+{
+    if (!m_connected)
+        return;
+
+    // Taken over from an instance that still has them, which no longer has
+    // the display (a greeter that is slow to stop, a session that is still
+    // shutting down), and handed over the same way. Not queued behind an
+    // owner that keeps its names (lomiri-system-compositor, in a nested
+    // session): the names go to the instance that takes the display, never
+    // to one that only waited for them.
+    for (const QString &name : serviceNames) {
+        const QDBusReply<QDBusConnectionInterface::RegisterServiceReply> registration =
+            m_connection.interface()->registerService(name,
+                                                      QDBusConnectionInterface::ReplaceExistingService,
+                                                      QDBusConnectionInterface::AllowReplacement);
+        if (!registration.isValid()) {
+            qCWarning(QTMIR_SYSTEM_COMPOSITOR).noquote() << "Could not own" << name << ":"
+                                                         << registration.error().message();
+        } else if (registration.value() != QDBusConnectionInterface::ServiceRegistered) {
+            qCWarning(QTMIR_SYSTEM_COMPOSITOR).noquote() << "Could not own" << name << ":"
+                " its owner does not hand it over (lomiri-system-compositor?)";
+        }
+    }
+}
+
+void qtmir::SystemCompositorDBus::releaseNames()
+{
+    if (!m_connected)
+        return;
+
+    // Every name, also one whose NameAcquired is still on its way. Each
+    // release the bus confirms is followed by a NameLost.
+    for (const QString &name : serviceNames) {
+        const QDBusReply<bool> released = m_connection.interface()->unregisterService(name);
+        if (released.isValid() && released.value())
+            m_releasedNames.append(name);
+    }
+}
+
+void qtmir::SystemCompositorDBus::nameAcquired(const QString &name)
+{
+    if (!m_connected || !serviceNames.contains(name) || m_ownedNames.contains(name))
+        return;
+    m_ownedNames.append(name);
+    qCInfo(QTMIR_SYSTEM_COMPOSITOR).noquote() << name << "acquired";
+
+    // lomiri-system-compositor announces the outputs once it starts; here,
+    // whenever this instance becomes the one that answers for the display.
+    if (name == displayName)
+        emitActiveOutputs();
+}
+
+void qtmir::SystemCompositorDBus::nameLost(const QString &name)
+{
+    // Its own release, or another instance took the name over.
+    const bool released = m_releasedNames.removeOne(name);
+    if (!m_ownedNames.removeOne(name))
+        return;
+    qCInfo(QTMIR_SYSTEM_COMPOSITOR).noquote() << name
+        << (released ? "released" : "taken over by another connection");
 }
 
 bool qtmir::SystemCompositorDBus::owns(const QString &name) const
 {
-    return m_ownedNames.contains(name);
+    return m_active && m_ownedNames.contains(name);
 }
 
 void qtmir::SystemCompositorDBus::reply(const QDBusMessage &message, const QDBusMessage &reply)
@@ -266,6 +363,13 @@ bool qtmir::SystemCompositorDBus::handleDisplayMessage(const QDBusMessage &messa
 
     if ((interface == displayInterface || interface.isEmpty())
             && (member == QLatin1String("TurnOn") || member == QLatin1String("TurnOff"))) {
+        // Only the instance with the display switches it; a paused Mir
+        // would apply the power mode when it resumes.
+        if (!owns(displayName)) {
+            sendError(message, notActiveError);
+            return true;
+        }
+
         // As lomiri-system-compositor: no filter argument means all outputs.
         QString filter = QStringLiteral("all");
         if (message.signature() == QLatin1String("s"))
@@ -355,6 +459,11 @@ bool qtmir::SystemCompositorDBus::handleInputMessage(const QDBusMessage &message
         {QStringLiteral("setTouchpadPrimaryButton"), &SystemCompositorInput::setTouchpadPrimaryButton},
         {QStringLiteral("setTouchpadSecondaryClick"), &SystemCompositorInput::setTouchpadSecondaryClick},
     };
+
+    if (!owns(inputName)) {
+        sendError(message, notActiveError);
+        return true;
+    }
 
     if (interface == inputInterface || interface.isEmpty()) {
         if (const auto setter = boolSetters.value(member)) {

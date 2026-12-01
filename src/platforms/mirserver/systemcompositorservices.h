@@ -40,6 +40,13 @@ namespace qtmir
  *    500 ms); repowerd times the long press itself and sends LongPress;
  *  - com.lomiri.SystemCompositor.Input: the pointer and touchpad settings.
  *
+ * Several Mir servers can run on one seat, each in a session and on a VT of
+ * its own (a display manager's greeter and the users' sessions, without a
+ * system compositor under them); only the one in the active session has the
+ * display and the input devices. The bus names follow it: taken when Mir
+ * starts or resumes, also from another instance that still has them, and
+ * released when Mir pauses or stops (systemcompositordbus.h).
+ *
  * Whether to provide them: QTMIR_SYSTEM_COMPOSITOR_SERVICES=1 always,
  * =0 never; unset (or "auto") when one of Mir's display platforms drives a
  * DRM device (gbm-kms, atomic-kms, eglstream-kms), not when Lomiri is nested
