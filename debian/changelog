@@ -1,3 +1,13 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro10) unstable; urgency=medium
+
+  * Bus policy: the Lomiri that holds the system compositor's names may
+    send setMouseDoubleClickSpeed and setTouchpadDoubleClickSpeed to its
+    own Input service. The bus refused and logged both at every start of
+    the greeter and of the session ("Rejected send message"); qtmir now
+    answers them "Not supported", as it does not implement them.
+
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 09:00:00 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; urgency=medium
 
   * System compositor input: only devices that report pointer or touchpad
