@@ -100,6 +100,12 @@ QSGDefaultInternalImageNode *createImageNode(QQuickWindow *window)
  * for which Mir draws an RGBA copy of each one (mir2 patch 4004); this node
  * samples the image itself, so nothing is copied. Qt 5's GL scene graph
  * only: with Qt 6 (RHI) the copy stays.
+ *
+ * A linux-dmabuf buffer in an external-only format (NV12, and on panfrost
+ * NV12 in MediaTek's 16x32 tiles, which Mesa untiles on the GPU when it is
+ * sampled: a V4L2 decoder's output with Mir on the display hardware) is such
+ * an image too (mir2 patch 4011), and this node is the only way it is
+ * drawn: Mir has no RGBA copy of those.
  */
 #ifndef GL_TEXTURE_EXTERNAL_OES
 #define GL_TEXTURE_EXTERNAL_OES 0x8D65
@@ -568,9 +574,26 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             continue;
         }
 #endif
-#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
         auto *mirTexture = dynamic_cast<MirBufferSGTexture*>(p.texture);
-        if (mirTexture && mirTexture->hasExternalImage() && externalImagesUsable()) {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+        bool const sampleExternal = mirTexture && mirTexture->hasExternalImage() && externalImagesUsable();
+#else
+        bool const sampleExternal = false;
+#endif
+        if (mirTexture && mirTexture->externalImageOnly() && !sampleExternal) {
+            // A dma-buf GL samples only through samplerExternalOES, and no
+            // RGBA copy of it: nothing a sampler2D could draw.
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                qCWarning(QTMIR_SURFACES) << "External-only client buffers (YUV dma-bufs) cannot be drawn"
+                                             " here (Qt 5's GL scene graph with GL_OES_EGL_image_external"
+                                             " only); they are left out";
+            }
+            continue;
+        }
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+        if (sampleExternal) {
             // A YUV client buffer, sampled as it is (no RGBA copy)
             auto *external = dynamic_cast<ExternalImageNode*>(child);
             if (external) {

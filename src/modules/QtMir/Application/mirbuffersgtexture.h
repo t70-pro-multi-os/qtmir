@@ -65,6 +65,11 @@ public:
     // ExternalImageNode (mirsurfaceitem.cpp), and then Mir draws no RGBA copy
     // of it. Otherwise false, and bind()/textureId() give that copy.
     bool hasExternalImage() const;
+    // The external image is all there is: a linux-dmabuf buffer in a format
+    // the driver imports as external-only (NV12 from a video decoder; mir2
+    // patch 4011). Mir draws no RGBA copy of these, so bind()/textureId()
+    // are not for a sampler2D.
+    bool externalImageOnly() const;
     // Binds it to GL_TEXTURE_EXTERNAL_OES on the active unit, in place of bind()
     void bindExternal();
     GLuint externalTextureId() const;
@@ -90,6 +95,8 @@ private:
     std::shared_ptr<mir::graphics::gl::Texture> m_mirTexture;
     // m_mirTexture as an external image, when it is one; owned by m_mirTexture
     mir::graphics::gl::ExternalImageTexture *m_externalImage{nullptr};
+    bool m_externalImageOnly{false};
+    bool m_externalImageHasAlpha{false};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     std::unique_ptr<QRhiTexture> m_rhiTexture;
 #endif
