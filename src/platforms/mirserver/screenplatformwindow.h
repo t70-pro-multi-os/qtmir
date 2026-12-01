@@ -64,6 +64,8 @@ private:
     bool m_active;
     qreal m_devicePixelRatio;
     WId m_winId;
+    // What ClientBufferPassthrough was last told of the screen's sink; -1: nothing yet
+    int m_passBelowCanPlace{-1};
 };
 
 #endif // SCREENPLATFORMWINDOW_H

@@ -116,8 +116,14 @@ public:
     void setRequestedPosition(const QPoint &) override;
 
     bool isReady() const override;
+#if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 20, 0)
     void stopFrameDropper() override;
     void startFrameDropper() override;
+#else
+    // No longer in the interface (Mir 2.20 and later)
+    void stopFrameDropper();
+    void startFrameDropper();
+#endif
     void setLive(bool value) override;
     void setViewExposure(qintptr viewId, bool visible) override;
     bool isBeingDisplayed() const override;
@@ -128,7 +134,11 @@ public:
     bool updateTexture(qintptr) override;
     qtmir::MirSurfaceInterface::SubSurfaceTextures textures(qintptr) const override;
     unsigned int currentFrameNumber(qintptr) const override;
+#if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 20, 0)
     bool numBuffersReadyForCompositor(qintptr) override;
+#else
+    bool numBuffersReadyForCompositor(qintptr);
+#endif
     // end of methods called from the rendering (scene graph) thread
 
     void setFocused(bool focus) override;

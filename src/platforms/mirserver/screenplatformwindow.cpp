@@ -209,9 +209,21 @@ void ScreenPlatformWindow::swapBuffers()
 {
     auto scrn = static_cast<PlatformScreen *>(screen());
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-    // The buffers this frame's holes are for, shown by the host below it.
-    if (scrn && qtmir::ClientBufferPassthrough::enabled())
-        scrn->passBelow(qtmir::ClientBufferPassthrough::instance().take(window()));
+    if (scrn) {
+        auto &passthrough = qtmir::ClientBufferPassthrough::instance();
+        // What the holes of later frames may ask of the sink
+        int const canPlace = scrn->passBelowCanPlace();
+        if (canPlace != m_passBelowCanPlace) {
+            m_passBelowCanPlace = canPlace;
+            passthrough.setCanPlace(window(), canPlace);
+        }
+        // The buffers this frame's holes are for, shown by the sink below it.
+        // Nested with Mir's switch on, the host hears every frame, as before;
+        // otherwise only frames with holes, and the first one without.
+        std::vector<mir::graphics::ClientBufferPassthroughSink::Element> elements;
+        if (passthrough.take(window(), &elements) || qtmir::ClientBufferPassthrough::enabled())
+            scrn->passBelow(elements);
+    }
 #endif
     if (scrn) scrn->swapBuffers();
 }

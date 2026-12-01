@@ -1,3 +1,34 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro8) unstable; urgency=medium
+
+  * Video with Mir on the display hardware (graphics mode K; nested in
+    lomiri-system-compositor, mode H, nothing is drawn or handed on
+    differently unless noted):
+    - A client's wp_viewport source rectangle is honoured: only that part
+      of the buffer is drawn (a decoder's padding rows were drawn too).
+      Both modes.
+    - YUV dma-bufs in a format the driver imports as external-only (NV12,
+      MediaTek's 16x32 tiles) are drawn by the samplerExternalOES node
+      libhybris' YUV buffers already use (needs mir2 patch 4011), opaque.
+    - Protected client buffers (a secure decoder's output, Widevine L1) get
+      their transparent hole, and go to the screen's sink, whenever Mir
+      says the buffer can be passed on, not only with
+      lomiri-system-compositor's overlay switch: on KMS the sink is a plane
+      below the shell's. They are never sampled, and need no texture from
+      Mir.
+    - The hole follows the item when the shell is turned by quarter turns
+      or mirrored, shows a part of the buffer (source rectangle, cropped by
+      the item), and is cut to the window, for a sink that can place
+      buffers so (mir2 patch 4012, ClientBufferPassthroughSink::can_place()).
+      For a sink that cannot (lomiri-system-compositor), and part way
+      through a rotation, the place is black, as it was.
+    - A hole under an item that is fading takes that item's share away from
+      the scene below it (Qt 5), instead of not being there.
+  * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
+    it draws for protected buffers (rendered; needs a display, such as
+    xvfb-run with Mesa's software renderer).
+
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 02:10:00 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro7) unstable; urgency=medium
 
   * lomiri-system-compositor's system bus services from Lomiri's own Mir

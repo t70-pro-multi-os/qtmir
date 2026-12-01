@@ -521,6 +521,9 @@ void PlatformScreen::setMirDisplaySink(mir::graphics::GLRenderingProvider &glPro
     // This operation should only be performed while rendering is stopped
     m_displaySink = sink;
     m_displayGroup = group;
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    m_passBelowCanPlace = -1;
+#endif
 }
 #else
 void PlatformScreen::setMirDisplayBuffer(mir::graphics::DisplayBuffer *buffer, mir::graphics::DisplaySyncGroup *group)
@@ -554,6 +557,27 @@ void PlatformScreen::passBelow(std::vector<mir::graphics::ClientBufferPassthroug
         if (auto const p = dynamic_cast<mir::graphics::ClientBufferPassthrough*>(e.buffer->native_buffer_base()))
             p->consumed();
     }
+}
+
+bool PlatformScreen::passBelowCanPlace()
+{
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+    int canPlace = m_passBelowCanPlace;
+    if (canPlace < 0) {
+        if (!m_displaySink)
+            return false;
+        auto const sink = m_displaySink->acquire_compatible_allocator<mir::graphics::ClientBufferPassthroughSink>();
+        canPlace = sink && sink->can_place();
+        m_passBelowCanPlace = canPlace;
+        if (sink) {
+            qCInfo(QTMIR_SCREENS) << "Passed-through client buffers (protected video): the sink shows them"
+                                  << (canPlace ? "cropped, turned and mirrored too" : "whole and upright only");
+        }
+    }
+    return canPlace > 0;
+#else
+    return false;
+#endif
 }
 #endif
 

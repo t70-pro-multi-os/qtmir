@@ -292,6 +292,11 @@ bool MirBufferSGTexture::externalImageOnly() const
     return false;
 }
 
+bool MirBufferSGTexture::isProtected() const
+{
+    return false;
+}
+
 void MirBufferSGTexture::bindExternal()
 {
 }
@@ -374,6 +379,12 @@ void MirBufferSGTexture::bind()
 #include <mir/graphics/dmabuf_buffer.h>
 #endif
 
+#include "clientbufferpassthrough.h"
+
+#include <QDebug>
+
+#include <exception>
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <rhi/qrhi.h>
 #endif
@@ -394,6 +405,7 @@ void MirBufferSGTexture::freeBuffer()
     m_externalImage = nullptr;
     m_externalImageOnly = false;
     m_externalImageHasAlpha = false;
+    m_protected = false;
     m_mirBuffer.reset();
     m_mirTexture.reset();
 }
@@ -406,6 +418,22 @@ void MirBufferSGTexture::setBuffer(
     m_externalImage = nullptr;
     m_externalImageOnly = false;
     m_externalImageHasAlpha = false;
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    m_protected = qtmir::isProtected(buffer);
+#else
+    m_protected = false;
+#endif
+    if (m_protected) {
+        // Never sampled (MirSurfaceItem draws a hole or black in its place),
+        // so it does not matter whether Mir has a stand-in texture for it.
+        try {
+            m_mirTexture = glProvider.as_texture(buffer);
+        } catch (std::exception const &error) {
+            m_mirTexture.reset();
+            qWarning("MirBufferSGTexture: no texture for a protected buffer: %s", error.what());
+        }
+        return;
+    }
     m_mirTexture = glProvider.as_texture(buffer);
 #if QTMIR_MIR_EXTERNAL_IMAGES
     m_externalImage = dynamic_cast<mir::graphics::gl::ExternalImageTexture*>(m_mirTexture.get());
@@ -425,7 +453,7 @@ void MirBufferSGTexture::setBuffer(
 
 bool MirBufferSGTexture::hasBuffer() const
 {
-    return m_mirBuffer && m_mirTexture;
+    return m_mirBuffer && (m_mirTexture || m_protected);
 }
 
 bool MirBufferSGTexture::hasExternalImage() const
@@ -436,6 +464,11 @@ bool MirBufferSGTexture::hasExternalImage() const
 bool MirBufferSGTexture::externalImageOnly() const
 {
     return m_externalImageOnly;
+}
+
+bool MirBufferSGTexture::isProtected() const
+{
+    return m_protected;
 }
 
 void MirBufferSGTexture::bindExternal()
@@ -463,7 +496,7 @@ std::shared_ptr<mir::graphics::Buffer> MirBufferSGTexture::buffer() const
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 qint64 MirBufferSGTexture::comparisonKey() const
 {
-    return static_cast<qint64>(m_mirTexture->tex_id());
+    return m_mirTexture ? static_cast<qint64>(m_mirTexture->tex_id()) : 0;
 }
 
 QRhiTexture *MirBufferSGTexture::rhiTexture() const
@@ -473,7 +506,7 @@ QRhiTexture *MirBufferSGTexture::rhiTexture() const
 
 void MirBufferSGTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *)
 {
-    if (!hasBuffer())
+    if (!hasBuffer() || !m_mirTexture)
         return;
 
     m_mirTexture->bind();
@@ -493,7 +526,7 @@ void MirBufferSGTexture::commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBa
 #else
 int MirBufferSGTexture::textureId() const
 {
-    return m_mirTexture->tex_id();
+    return m_mirTexture ? m_mirTexture->tex_id() : 0;
 }
 #endif
 
@@ -532,6 +565,8 @@ bool MirBufferSGTexture::hasAlphaChannel() const
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 void MirBufferSGTexture::bind()
 {
+    if (!m_mirTexture)
+        return;
     m_mirTexture->bind();
     updateBindOptions(true/* force */);
 }

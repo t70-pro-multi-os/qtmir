@@ -18,6 +18,8 @@
 #define QTMIR_PLATFORMSCREEN_H
 
 #include "clientbufferpassthrough.h"
+
+#include <atomic>
 #include <vector>
 
 // Qt
@@ -137,8 +139,10 @@ protected:
 #endif
     void swapBuffers();
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-    // Client buffers for the host to show below this frame (see clientbufferpassthrough.h).
+    // Client buffers for the sink to show below this frame (see clientbufferpassthrough.h).
     void passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements);
+    // Whether the sink shows them cropped, turned or mirrored as well (its can_place()).
+    bool passBelowCanPlace();
 #endif
     void makeCurrent();
     void doneCurrent();
@@ -163,6 +167,10 @@ private:
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
     std::unique_ptr<mir::graphics::gl::OutputSurface> m_outputSurface;
     mir::graphics::DisplaySink *m_displaySink;
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+    // The sink's can_place(); -1: not asked since the sink was set
+    std::atomic<int> m_passBelowCanPlace{-1};
+#endif
     mir::graphics::DisplaySink *m_lastDisplaySink = nullptr;
 #else
     mir::renderer::gl::RenderTarget *m_renderTarget;

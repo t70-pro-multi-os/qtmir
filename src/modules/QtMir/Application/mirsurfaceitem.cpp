@@ -54,6 +54,7 @@
 #include <QSGFlatColorMaterial>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
+#include <QVector4D>
 
 #include "clientbufferpassthrough.h"
 #include "mirbuffersgtexture.h"
@@ -268,18 +269,145 @@ private:
 #endif
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-/* Transparent pixels wherever it is, over whatever lies below (a flat colour
- * drawn without blending): the hole the host compositor shows a
- * passed-through client buffer in, below the shell's frame. */
-class HoleMaterial : public QSGFlatColorMaterial
+/* Where a protected client buffer (a secure video decoder's output) is. It
+ * is never sampled: the GPU may not read it.
+ *
+ * A hole: transparent pixels wherever it is, in place of whatever lies below
+ * in the scene. The sink shows the buffer there, below the shell's frame
+ * (clientbufferpassthrough.h). What the scene draws above the hole is
+ * blended onto those transparent pixels as onto any others, so the frame
+ * holds it with its coverage (premultiplied alpha), and the display blends
+ * it over the buffer: the hole needs no shape other than the buffer's own.
+ *
+ * Or, when the buffer cannot be handed on as it is placed (part way through
+ * a rotation; cropped or turned, with a sink that shows whole upright
+ * buffers only): black. */
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+class ProtectedContentMaterial;
+
+class ProtectedContentShader : public QSGMaterialShader
 {
 public:
-    HoleMaterial()
+    const char *vertexShader() const override
     {
-        setColor(Qt::transparent);
+        return "uniform highp mat4 qt_Matrix;\n"
+               "attribute highp vec4 qt_VertexPosition;\n"
+               "void main()\n"
+               "{\n"
+               "    gl_Position = qt_Matrix * qt_VertexPosition;\n"
+               "}\n";
+    }
+
+    const char *fragmentShader() const override
+    {
+        return "uniform lowp vec4 color;\n"
+               "void main()\n"
+               "{\n"
+               "    gl_FragColor = color;\n"
+               "}\n";
+    }
+
+    char const *const *attributeNames() const override
+    {
+        static char const *const names[] = {"qt_VertexPosition", nullptr};
+        return names;
+    }
+
+    void initialize() override
+    {
+        m_matrix = program()->uniformLocation("qt_Matrix");
+        m_color = program()->uniformLocation("color");
+    }
+
+    void updateState(const RenderState &state, QSGMaterial *newMaterial, QSGMaterial *oldMaterial) override;
+
+    void deactivate() override
+    {
+        restoreBlending(QOpenGLContext::currentContext()->functions());
+        QSGMaterialShader::deactivate();
+    }
+
+private:
+    // The scene graph's blending, for the materials after this one
+    void restoreBlending(QOpenGLFunctions *f)
+    {
+        if (m_blendingChanged) {
+            m_blendingChanged = false;
+            f->glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        }
+    }
+
+    int m_matrix{-1};
+    int m_color{-1};
+    bool m_blendingChanged{false};
+};
+
+class ProtectedContentMaterial : public QSGMaterial
+{
+public:
+    QSGMaterialType *type() const override
+    {
+        static QSGMaterialType type;
+        return &type;
+    }
+
+    QSGMaterialShader *createShader() const override { return new ProtectedContentShader; }
+
+    int compare(const QSGMaterial *other) const override
+    {
+        return int(m_hole) - int(static_cast<const ProtectedContentMaterial *>(other)->m_hole);
+    }
+
+    void setHole(bool hole) { m_hole = hole; }
+    bool hole() const { return m_hole; }
+
+private:
+    bool m_hole{true};
+};
+
+void ProtectedContentShader::updateState(const RenderState &state, QSGMaterial *newMaterial, QSGMaterial *)
+{
+    if (state.isMatrixDirty())
+        program()->setUniformValue(m_matrix, state.combinedMatrix());
+
+    QOpenGLFunctions *f = state.context()->functions();
+    bool const hole = static_cast<ProtectedContentMaterial *>(newMaterial)->hole();
+    float const opacity = state.opacity();
+    if (hole && f->glIsEnabled(GL_BLEND)) {
+        // Blended, as the scene graph draws what is not fully opaque (the
+        // item fading in or out): the scene below keeps what the item's
+        // opacity leaves of it, colour and coverage alike, and nothing is
+        // added; the display shows the buffer through the rest. The scene
+        // graph's own blending would add the hole's alpha as coverage.
+        f->glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        m_blendingChanged = true;
+        program()->setUniformValue(m_color, QVector4D(0, 0, 0, opacity));
+    } else {
+        restoreBlending(f);
+        // Not blended: transparent in place of what was there. Black is a
+        // colour like any other (premultiplied).
+        program()->setUniformValue(m_color, QVector4D(0, 0, 0, hole ? 0 : opacity));
+    }
+}
+#else
+// Qt 6 (RHI): a flat colour drawn without blending. Under an item that is
+// not fully opaque it is blended after all, and then the hole is not there.
+class ProtectedContentMaterial : public QSGFlatColorMaterial
+{
+public:
+    ProtectedContentMaterial()
+    {
+        setHole(true);
+    }
+
+    void setHole(bool hole)
+    {
+        setColor(hole ? QColor(Qt::transparent) : QColor(Qt::black));
+        // setColor() turns blending on for the transparent one
         setFlag(QSGMaterial::Blending, false);
     }
 };
+#endif
 
 class PassthroughHoleNode : public QSGGeometryNode
 {
@@ -293,12 +421,20 @@ public:
         setFlag(QSGNode::UsePreprocess);
     }
 
+    // placement: where the sink shows the buffer; none: black, not shown
     void set(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer,
-             QRectF const &rect, QRect const &windowPixels)
+             QRectF const &rect, ClientBufferPassthrough::Placement const *placement)
     {
         m_window = window;
         m_buffer = buffer;
-        m_windowPixels = windowPixels;
+        if (placement)
+            m_placement = *placement;
+        bool const hole = placement != nullptr;
+        if (hole != m_hole) {
+            m_hole = hole;
+            m_material.setHole(hole);
+            markDirty(QSGNode::DirtyMaterial);
+        }
         if (rect != m_rect) {
             m_rect = rect;
             QSGGeometry::updateRectGeometry(&m_geometry, rect);
@@ -308,17 +444,24 @@ public:
 
     void preprocess() override
     {
-        if (m_window && m_buffer)
-            ClientBufferPassthrough::instance().offer(m_window, m_buffer, m_windowPixels);
+        if (!m_window || !m_buffer)
+            return;
+        if (m_hole) {
+            ClientBufferPassthrough::instance().offer(m_window, m_buffer, m_placement);
+        } else {
+            // Not shown, but its client must not wait for a frame callback forever
+            passThroughConsumed(m_buffer);
+        }
     }
 
 private:
     QSGGeometry m_geometry;
-    HoleMaterial m_material;
+    ProtectedContentMaterial m_material;
     QWindow *m_window{nullptr};
     std::shared_ptr<mir::graphics::Buffer> m_buffer;
     QRectF m_rect;
-    QRect m_windowPixels;
+    ClientBufferPassthrough::Placement m_placement;
+    bool m_hole{true};
 };
 #endif
 
@@ -558,10 +701,15 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 
     QSGNode *child = root->firstChild();
     for (auto const &p : painted) {
+        auto *mirTexture = dynamic_cast<MirBufferSGTexture*>(p.texture);
+        if (mirTexture && !mirTexture->hasBuffer())
+            continue;   // a subsurface's buffer Mir has no texture for
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-        QRect windowPixels;
-        if (passThroughPlacement(p.texture, p.placement, &windowPixels)) {
-            // Not drawn: a hole the host shows the buffer in (protected video).
+        if (mirTexture && mirTexture->isProtected()) {
+            // Protected video, never sampled: a hole the sink shows the
+            // buffer in, or black where it cannot be shown as it is placed.
+            PassThroughPlacement where;
+            bool const passed = passThroughPlacement(p.texture, p.placement, &where);
             auto *hole = dynamic_cast<PassthroughHoleNode*>(child);
             if (hole) {
                 child = child->nextSibling();
@@ -569,12 +717,10 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                 hole = new PassthroughHoleNode;
                 replace(child, hole);
             }
-            hole->set(window(), static_cast<MirBufferSGTexture*>(p.texture)->buffer(),
-                      p.placement.targetRect, windowPixels);
+            hole->set(window(), mirTexture->buffer(), p.placement.targetRect, passed ? &where : nullptr);
             continue;
         }
 #endif
-        auto *mirTexture = dynamic_cast<MirBufferSGTexture*>(p.texture);
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
         bool const sampleExternal = mirTexture && mirTexture->hasExternalImage() && externalImagesUsable();
 #else
@@ -646,34 +792,112 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
 bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                                          QRect *windowPixels) const
+                                          PassThroughPlacement *out) const
 {
     auto const mirTexture = dynamic_cast<MirBufferSGTexture*>(texture);
     if (!mirTexture || !canPassThrough(mirTexture->buffer()) || !window())
         return false;
 
-    // Only whole and upright: the host shows the whole buffer, scaled to its
-    // place (Mir refuses scaled ones when the host cannot scale).
-    auto const &sub = placement.subSourceRect;
-    if (!qFuzzyIsNull(sub.x()) || !qFuzzyIsNull(sub.y()) ||
-            !qFuzzyCompare(sub.width(), 1.0) || !qFuzzyCompare(sub.height(), 1.0))
+    bool ok = false;
+    QTransform itemToWindow = itemTransform(nullptr, &ok);
+    if (!ok)
         return false;
-
-    auto const &rect = placement.targetRect;
-    QPointF const topLeft = mapToScene(rect.topLeft());
-    QPointF const topRight = mapToScene(rect.topRight());
-    QPointF const bottomLeft = mapToScene(rect.bottomLeft());
-    if (!qFuzzyCompare(topLeft.y() + 1, topRight.y() + 1) || !qFuzzyCompare(topLeft.x() + 1, bottomLeft.x() + 1) ||
-            topRight.x() <= topLeft.x() || bottomLeft.y() <= topLeft.y())
-        return false;
-
     qreal const dpr = window()->effectiveDevicePixelRatio();
-    QRect const pixels(qRound(topLeft.x() * dpr), qRound(topLeft.y() * dpr),
-                       qRound((topRight.x() - topLeft.x()) * dpr), qRound((bottomLeft.y() - topLeft.y()) * dpr));
-    if (pixels.isEmpty())
+    itemToWindow *= QTransform::fromScale(dpr, dpr);
+
+    // A sink that only shows whole upright buffers (the host compositor,
+    // nested) places them as they are, also when partly outside the window.
+    bool const canPlace = ClientBufferPassthrough::instance().canPlace(window());
+    auto const bufferSize = mirTexture->buffer()->size();
+    if (!computePassThroughPlacement(placement,
+                                     QSize(bufferSize.width.as_int(), bufferSize.height.as_int()),
+                                     itemToWindow,
+                                     canPlace ? window()->size() * dpr : QSize(),
+                                     out))
+        return false;
+    return canPlace || out->plain();
+}
+
+bool MirSurfaceItem::computePassThroughPlacement(const TexturePlacement &placement,
+                                                 const QSize &bufferSize,
+                                                 const QTransform &itemToWindow,
+                                                 const QSize &windowSize,
+                                                 PassThroughPlacement *out)
+{
+    const QRectF &rect = placement.targetRect;
+    if (!out || rect.isEmpty() || bufferSize.isEmpty() || !itemToWindow.isAffine())
         return false;
 
-    *windowPixels = pixels;
+    // Where the texture's axes point in the window: x along u, y along v
+    const QPointF topLeft = itemToWindow.map(rect.topLeft());
+    const QPointF u = itemToWindow.map(rect.topRight()) - topLeft;
+    const QPointF v = itemToWindow.map(rect.bottomLeft()) - topLeft;
+    // Within a hundredth of a pixel of an axis
+    auto const none = [](qreal length) { return qAbs(length) < 0.01; };
+
+    int rotation;
+    bool mirrored;
+    if (none(u.y()) && none(v.x())) {
+        if (none(u.x()) || none(v.y()))
+            return false;
+        rotation = v.y() > 0 ? 0 : 180;
+        mirrored = (u.x() > 0) != (v.y() > 0);
+    } else if (none(u.x()) && none(v.y())) {
+        if (none(u.y()) || none(v.x()))
+            return false;
+        rotation = u.y() > 0 ? 90 : 270;
+        mirrored = (u.y() > 0) == (v.x() > 0);
+        // The flip comes before the turn: flipped, the same x axis is
+        // reached by the opposite quarter turn
+        if (mirrored)
+            rotation = 360 - rotation;
+    } else {
+        return false;
+    }
+
+    // The part of the buffer the texture shows in rect, in buffer pixels
+    const QRectF &part = placement.subSourceRect;
+    QRectF source(part.x() * bufferSize.width(), part.y() * bufferSize.height(),
+                  part.width() * bufferSize.width(), part.height() * bufferSize.height());
+    if (source.isEmpty())
+        return false;
+
+    QRectF box = itemToWindow.mapRect(rect);
+    if (!windowSize.isEmpty()) {
+        const QRectF visible = box & QRectF(QPointF(0, 0), QSizeF(windowSize));
+        if (visible.isEmpty())
+            return false;
+        if (visible != box) {
+            // Cut to the window; the source loses the same share on the
+            // edges that lie there (rect's axes are the source's)
+            const QRectF shown = itemToWindow.inverted().mapRect(visible) & rect;
+            if (shown.isEmpty())
+                return false;
+            source = QRectF(source.x() + (shown.x() - rect.x()) / rect.width() * source.width(),
+                            source.y() + (shown.y() - rect.y()) / rect.height() * source.height(),
+                            shown.width() / rect.width() * source.width(),
+                            shown.height() / rect.height() * source.height());
+            box = visible;
+        }
+    }
+
+    // Edges to whole pixels, as the hole's are rasterised
+    const QPoint boxTopLeft(qRound(box.left()), qRound(box.top()));
+    const QPoint boxBottomRight(qRound(box.right()), qRound(box.bottom()));
+    const QRect position(boxTopLeft, QSize(boxBottomRight.x() - boxTopLeft.x(), boxBottomRight.y() - boxTopLeft.y()));
+    if (position.isEmpty())
+        return false;
+
+    // All of the buffer is said with no source at all
+    const qreal slack = 1e-3;
+    const bool whole = qAbs(source.left()) < slack && qAbs(source.top()) < slack
+            && qAbs(source.right() - bufferSize.width()) < slack
+            && qAbs(source.bottom() - bufferSize.height()) < slack;
+
+    out->position = position;
+    out->source = whole ? QRectF() : source;
+    out->mirrored = mirrored;
+    out->rotation = rotation;
     return true;
 }
 #endif
