@@ -66,6 +66,25 @@ public:
  * Lives on a thread of its own with its own system bus connection, so
  * neither Qt's GUI thread nor Mir's input thread waits for D-Bus; Mir's side
  * calls the slots through queued invocations.
+ *
+ * Who has the names: with a display manager's local seat every Lomiri (the
+ * greeter as lightdm, each user's session) runs a Mir server of its own on a
+ * VT of its own, and only the one in the seat's active session drives the
+ * display and reads the input devices. That one answers repowerd:
+ *  - an instance asks for the names when its Mir server starts and when it
+ *    resumes, and takes them over from an instance that still has them (a
+ *    greeter that is slow to stop, a session that is still shutting down);
+ *    it lets the next one take them the same way;
+ *  - it gives them up when its Mir server pauses (the seat switched to
+ *    another session) and when it stops;
+ *  - it is not queued behind an owner that keeps its names
+ *    (lomiri-system-compositor, in a nested session): the names go to the
+ *    instance that takes the display, never to one that only waited.
+ * The bus tells the connection each name it gains and loses (NameAcquired,
+ * NameLost); the names held are tracked from that alone, in the order of the
+ * bus' messages, so a take-over by another instance is seen as well, and the
+ * objects act (signals, TurnOn, TurnOff, the input settings) only while the
+ * instance is active and holds the name.
  */
 class SystemCompositorDBus : public QObject
 {
@@ -80,9 +99,17 @@ public:
     bool handleDisplayMessage(const QDBusMessage &message);
     bool handleInputMessage(const QDBusMessage &message);
 
+    // The names this connection holds, as the bus' NameAcquired and
+    // NameLost last said.
+    QStringList ownedNames() const { return m_ownedNames; }
+
 public Q_SLOTS:
     void start();
     void stop();
+
+    // Mir paused (false) or resumed (true): whether this instance's Mir
+    // server drives the display. It does from the start.
+    void setActive(bool active);
 
     void powerButton(bool pressed);
     void userActivity(int type);
@@ -90,20 +117,32 @@ public Q_SLOTS:
     void outputsApplied(qtmir::SystemCompositorActiveOutputs outputs);
     void configurationFailed();
 
+private Q_SLOTS:
+    // org.freedesktop.DBus's NameAcquired and NameLost for this connection
+    void nameAcquired(const QString &name);
+    void nameLost(const QString &name);
+
 private:
     void reply(const QDBusMessage &message, const QDBusMessage &reply);
     void sendError(const QDBusMessage &message, const QString &text);
     void emitActiveOutputs();
     void flushPendingReplies();
+    void requestNames();
+    void releaseNames();
     bool owns(const QString &name) const;
 
     SystemCompositorDisplayControl &m_display;
     SystemCompositorInput &m_input;
     SystemCompositorActiveOutputs m_activeOutputs;
 
+    QString m_connectionName;
     QDBusConnection m_connection;
     bool m_connected{false};
+    bool m_active{true};
+    // Held, as NameAcquired and NameLost say
     QStringList m_ownedNames;
+    // Released by this instance, one entry for each NameLost still to come
+    QStringList m_releasedNames;
     QStringList m_objectPaths;
     QDBusVirtualObject *m_displayObject{nullptr};
     QDBusVirtualObject *m_inputObject{nullptr};

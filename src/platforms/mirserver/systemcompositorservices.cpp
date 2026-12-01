@@ -30,6 +30,7 @@
 #include <mir/input/input_device_hub.h>
 #include <mir/observer_registrar.h>
 #include <mir/server.h>
+#include <mir/server_status_listener.h>
 #include <mir/shell/display_configuration_controller.h>
 #include <mir_toolkit/events/event.h>
 #include <mir_toolkit/events/input/input_event.h>
@@ -163,6 +164,32 @@ public:
 private:
     const std::function<void(mg::DisplayConfiguration const &)> m_applied;
     const std::function<void()> m_failed;
+};
+
+/*
+ * Whether this Mir server has the display. Mir pauses (stops compositing and
+ * reading input, gives up the display) when its console says the session is
+ * no longer in the foreground, and resumes when it is again: with logind,
+ * the Active property of the session Mir took control of, which follows the
+ * display manager's switch to another session's VT and back. Mir's own
+ * listener does nothing, and nothing else in qtmir, miral or miroil sets one.
+ */
+class DisplayOwnershipListener : public mir::ServerStatusListener
+{
+public:
+    explicit DisplayOwnershipListener(std::function<void(bool)> drivesDisplay)
+        : m_drivesDisplay(std::move(drivesDisplay))
+    {
+    }
+
+    void paused() override { m_drivesDisplay(false); }
+    void resumed() override { m_drivesDisplay(true); }
+    void started() override {}
+    void ready_for_user_input() override {}
+    void stop_receiving_input() override {}
+
+private:
+    const std::function<void(bool)> m_drivesDisplay;
 };
 
 /*
@@ -376,4 +403,17 @@ void qtmir::SystemCompositorServices::operator()(mir::Server &server)
 {
     server.add_init_callback([self = self, &server] { self->init(server); });
     server.add_stop_callback([self = self] { self->stop(); });
+
+    // The names follow the display: released while Mir is paused, taken
+    // again when it resumes (SystemCompositorDBus::setActive). Nothing is
+    // posted when the services are not provided.
+    server.override_the_server_status_listener([weak = std::weak_ptr<Self>(self)] {
+        return std::make_shared<DisplayOwnershipListener>([weak](bool drivesDisplay) {
+            if (auto const services = weak.lock()) {
+                services->post([drivesDisplay](SystemCompositorDBus *service) {
+                    service->setActive(drivesDisplay);
+                });
+            }
+        });
+    });
 }
