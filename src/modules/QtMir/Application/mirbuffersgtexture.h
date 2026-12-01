@@ -28,6 +28,7 @@ class GLRenderingProvider;
 namespace gl
 {
 class Texture;
+class ExternalImageTexture;
 }
 }
 #endif
@@ -59,6 +60,15 @@ public:
     virtual void freeBuffer();
     virtual bool hasBuffer() const;
 
+    // A YUV client buffer, which GL samples only through samplerExternalOES
+    // (Mir's ExternalImageTexture, with mir2 patch 4005): drawn as it is by an
+    // ExternalImageNode (mirsurfaceitem.cpp), and then Mir draws no RGBA copy
+    // of it. Otherwise false, and bind()/textureId() give that copy.
+    bool hasExternalImage() const;
+    // Binds it to GL_TEXTURE_EXTERNAL_OES on the active unit, in place of bind()
+    void bindExternal();
+    GLuint externalTextureId() const;
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     qint64 comparisonKey() const override;
     QRhiTexture *rhiTexture() const override;
@@ -78,6 +88,8 @@ private:
 #else
     std::shared_ptr<mir::graphics::Buffer> m_mirBuffer;
     std::shared_ptr<mir::graphics::gl::Texture> m_mirTexture;
+    // m_mirTexture as an external image, when it is one; owned by m_mirTexture
+    mir::graphics::gl::ExternalImageTexture *m_externalImage{nullptr};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     std::unique_ptr<QRhiTexture> m_rhiTexture;
 #endif

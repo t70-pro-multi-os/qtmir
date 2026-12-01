@@ -1,3 +1,15 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro6) unstable; urgency=medium
+
+  * YUV client buffers (a video decoder's output, such as Waydroid hands
+    over as a layer of its own) are drawn with a samplerExternalOES from
+    the image itself (Mir's ExternalImageTexture, mir2 patch 4005), so Mir
+    no longer draws an RGBA copy of every video frame. Qt 5's GL scene
+    graph, when the context has GL_OES_EGL_image_external and the shader
+    links; otherwise, with Qt 6, or with QTMIR_EXTERNAL_IMAGES=0, the RGBA
+    copy is drawn as before.
+
+ -- lexia lim <limlexia@gmail.com>  Tue, 01 Dec 2026 19:27:37 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro5) unstable; urgency=medium
 
   * Tablet tools (pens) with Mir 2's tool state: the tip reaches Lomiri's

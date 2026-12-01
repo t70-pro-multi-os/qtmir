@@ -47,6 +47,10 @@
 #endif
 #include <QTimer>
 #include <QSGTexture>
+#include <QSGMaterial>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QOpenGLShaderProgram>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
@@ -87,6 +91,175 @@ QSGDefaultInternalImageNode *createImageNode(QQuickWindow *window)
     node->setVerticalWrapMode(QSGTexture::ClampToEdge);
     return node;
 }
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+/*
+ * YUV client buffers (a video decoder's output, such as Waydroid's per-app
+ * window hands over as a layer of its own) are images GLES samples only
+ * through samplerExternalOES. The default image node samples a sampler2D,
+ * for which Mir draws an RGBA copy of each one (mir2 patch 4004); this node
+ * samples the image itself, so nothing is copied. Qt 5's GL scene graph
+ * only: with Qt 6 (RHI) the copy stays.
+ */
+#ifndef GL_TEXTURE_EXTERNAL_OES
+#define GL_TEXTURE_EXTERNAL_OES 0x8D65
+#endif
+
+char const *const externalImageVertexShader =
+    "uniform highp mat4 qt_Matrix;\n"
+    "attribute highp vec4 qt_VertexPosition;\n"
+    "attribute highp vec2 qt_VertexTexCoord;\n"
+    "varying highp vec2 qt_TexCoord;\n"
+    "void main()\n"
+    "{\n"
+    "    qt_TexCoord = qt_VertexTexCoord;\n"
+    "    gl_Position = qt_Matrix * qt_VertexPosition;\n"
+    "}\n";
+
+char const *const externalImageFragmentShader =
+    "#extension GL_OES_EGL_image_external : require\n"
+    "varying highp vec2 qt_TexCoord;\n"
+    "uniform samplerExternalOES qt_Texture;\n"
+    "uniform lowp float qt_Opacity;\n"
+    "void main()\n"
+    "{\n"
+    "    gl_FragColor = texture2D(qt_Texture, qt_TexCoord) * qt_Opacity;\n"
+    "}\n";
+
+/* Whether this context can draw external images: GLES with
+ * GL_OES_EGL_image_external, and the shaders above compile and link. Asked
+ * once, on the render thread. QTMIR_EXTERNAL_IMAGES=0 turns it off (the RGBA
+ * copies are then drawn as before). */
+bool externalImagesUsable()
+{
+    static int usable{-1};
+    if (usable >= 0)
+        return usable;
+    usable = 0;
+
+    if (qgetenv("QTMIR_EXTERNAL_IMAGES") == "0") {
+        qCInfo(QTMIR_SURFACES) << "External images (YUV client buffers): RGBA copies (QTMIR_EXTERNAL_IMAGES=0)";
+        return false;
+    }
+    QOpenGLContext *context = QOpenGLContext::currentContext();
+    if (!context || !context->isOpenGLES() || !context->hasExtension("GL_OES_EGL_image_external")) {
+        qCInfo(QTMIR_SURFACES) << "External images (YUV client buffers): RGBA copies (no GL_OES_EGL_image_external)";
+        return false;
+    }
+    QOpenGLShaderProgram program;
+    program.bindAttributeLocation("qt_VertexPosition", 0);
+    program.bindAttributeLocation("qt_VertexTexCoord", 1);
+    if (!program.addShaderFromSourceCode(QOpenGLShader::Vertex, externalImageVertexShader)
+            || !program.addShaderFromSourceCode(QOpenGLShader::Fragment, externalImageFragmentShader)
+            || !program.link()) {
+        qCWarning(QTMIR_SURFACES) << "External images (YUV client buffers): RGBA copies; shader:" << program.log();
+        return false;
+    }
+    usable = 1;
+    qCInfo(QTMIR_SURFACES) << "External images (YUV client buffers) are sampled directly";
+    return true;
+}
+
+class ExternalImageMaterial;
+
+class ExternalImageShader : public QSGMaterialShader
+{
+public:
+    const char *vertexShader() const override { return externalImageVertexShader; }
+    const char *fragmentShader() const override { return externalImageFragmentShader; }
+
+    char const *const *attributeNames() const override
+    {
+        static char const *const names[] = {"qt_VertexPosition", "qt_VertexTexCoord", nullptr};
+        return names;
+    }
+
+    void initialize() override
+    {
+        m_matrix = program()->uniformLocation("qt_Matrix");
+        m_opacity = program()->uniformLocation("qt_Opacity");
+        // qt_Texture stays on unit 0, a sampler's default
+    }
+
+    void updateState(const RenderState &state, QSGMaterial *newMaterial, QSGMaterial *oldMaterial) override;
+
+private:
+    int m_matrix{-1};
+    int m_opacity{-1};
+};
+
+class ExternalImageMaterial : public QSGMaterial
+{
+public:
+    QSGMaterialType *type() const override
+    {
+        static QSGMaterialType type;
+        return &type;
+    }
+
+    QSGMaterialShader *createShader() const override { return new ExternalImageShader; }
+
+    int compare(const QSGMaterial *other) const override
+    {
+        auto const *o = static_cast<const ExternalImageMaterial *>(other);
+        if (textureId != o->textureId)
+            return textureId < o->textureId ? -1 : 1;
+        return int(linear) - int(o->linear);
+    }
+
+    // Kept alive by MirSurfaceItem::m_subSurfaceTextures while it is drawn
+    MirBufferSGTexture *texture{nullptr};
+    GLuint textureId{0};
+    bool linear{true};
+};
+
+void ExternalImageShader::updateState(const RenderState &state, QSGMaterial *newMaterial, QSGMaterial *)
+{
+    if (state.isMatrixDirty())
+        program()->setUniformValue(m_matrix, state.combinedMatrix());
+    if (state.isOpacityDirty())
+        program()->setUniformValue(m_opacity, state.opacity());
+
+    auto *material = static_cast<ExternalImageMaterial *>(newMaterial);
+    if (!material->texture)
+        return;
+    QOpenGLFunctions *f = state.context()->functions();
+    f->glActiveTexture(GL_TEXTURE0);
+    material->texture->bindExternal();
+    GLint const filter = material->linear ? GL_LINEAR : GL_NEAREST;
+    f->glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MIN_FILTER, filter);
+    f->glTexParameteri(GL_TEXTURE_EXTERNAL_OES, GL_TEXTURE_MAG_FILTER, filter);
+}
+
+class ExternalImageNode : public QSGGeometryNode
+{
+public:
+    ExternalImageNode() :
+        m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+    {
+        m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
+        setGeometry(&m_geometry);
+        setMaterial(&m_material);
+    }
+
+    // target in item coordinates; source in the texture's normalised
+    // coordinates, as QSGDefaultInternalImageNode's sub source rect
+    void set(MirBufferSGTexture *texture, const QRectF &target, const QRectF &source, bool linear)
+    {
+        QSGGeometry::updateTexturedRectGeometry(&m_geometry, target, source);
+        markDirty(QSGNode::DirtyGeometry);
+        m_material.texture = texture;
+        m_material.textureId = texture->externalTextureId();
+        m_material.linear = linear;
+        m_material.setFlag(QSGMaterial::Blending, texture->hasAlphaChannel());
+        markDirty(QSGNode::DirtyMaterial);
+    }
+
+private:
+    QSGGeometry m_geometry;
+    ExternalImageMaterial m_material;
+};
+#endif
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
 /* Transparent pixels wherever it is, over whatever lies below (a flat colour
@@ -383,6 +556,21 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             }
             hole->set(window(), static_cast<MirBufferSGTexture*>(p.texture)->buffer(),
                       p.placement.targetRect, windowPixels);
+            continue;
+        }
+#endif
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+        auto *mirTexture = dynamic_cast<MirBufferSGTexture*>(p.texture);
+        if (mirTexture && mirTexture->hasExternalImage() && externalImagesUsable()) {
+            // A YUV client buffer, sampled as it is (no RGBA copy)
+            auto *external = dynamic_cast<ExternalImageNode*>(child);
+            if (external) {
+                child = child->nextSibling();
+            } else {
+                external = new ExternalImageNode;
+                replace(child, external);
+            }
+            external->set(mirTexture, p.placement.targetRect, p.placement.subSourceRect, smooth());
             continue;
         }
 #endif

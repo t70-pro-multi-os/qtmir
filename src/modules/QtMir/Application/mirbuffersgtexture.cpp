@@ -282,6 +282,20 @@ bool MirBufferSGTexture::hasBuffer() const
     return m_mirBuffer->hasBuffer();
 }
 
+bool MirBufferSGTexture::hasExternalImage() const
+{
+    return false;
+}
+
+void MirBufferSGTexture::bindExternal()
+{
+}
+
+GLuint MirBufferSGTexture::externalTextureId() const
+{
+    return 0;
+}
+
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 qint64 MirBufferSGTexture::comparisonKey() const
 {
@@ -349,6 +363,12 @@ void MirBufferSGTexture::bind()
 #endif
 #include <mir/graphics/texture.h>
 #include <mir/graphics/drm_formats.h>
+#if __has_include(<mir/graphics/external_image_texture.h>)
+#include <mir/graphics/external_image_texture.h>
+#define QTMIR_MIR_EXTERNAL_IMAGES 1
+#else
+#define QTMIR_MIR_EXTERNAL_IMAGES 0
+#endif
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <rhi/qrhi.h>
@@ -367,6 +387,7 @@ MirBufferSGTexture::~MirBufferSGTexture() = default;
 
 void MirBufferSGTexture::freeBuffer()
 {
+    m_externalImage = nullptr;
     m_mirBuffer.reset();
     m_mirTexture.reset();
 }
@@ -377,11 +398,40 @@ void MirBufferSGTexture::setBuffer(
 {
     m_mirBuffer = buffer;
     m_mirTexture = glProvider.as_texture(buffer);
+#if QTMIR_MIR_EXTERNAL_IMAGES
+    m_externalImage = dynamic_cast<mir::graphics::gl::ExternalImageTexture*>(m_mirTexture.get());
+    if (m_externalImage && !m_externalImage->has_external_image())
+        m_externalImage = nullptr;
+#else
+    m_externalImage = nullptr;
+#endif
 }
 
 bool MirBufferSGTexture::hasBuffer() const
 {
     return m_mirBuffer && m_mirTexture;
+}
+
+bool MirBufferSGTexture::hasExternalImage() const
+{
+    return m_externalImage != nullptr;
+}
+
+void MirBufferSGTexture::bindExternal()
+{
+#if QTMIR_MIR_EXTERNAL_IMAGES
+    if (m_externalImage)
+        m_externalImage->bind_external();
+#endif
+}
+
+GLuint MirBufferSGTexture::externalTextureId() const
+{
+#if QTMIR_MIR_EXTERNAL_IMAGES
+    return m_externalImage ? m_externalImage->external_tex_id() : 0;
+#else
+    return 0;
+#endif
 }
 
 std::shared_ptr<mir::graphics::Buffer> MirBufferSGTexture::buffer() const
