@@ -101,14 +101,23 @@ public:
     struct TexturePlacement { QRectF targetRect; QRectF subSourceRect; };
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
     using PassThroughPlacement = qtmir::ClientBufferPassthrough::Placement;
-    // Whether the texture is a client buffer for the sink to show instead
-    // (clientbufferpassthrough.h), and where: as this item is in its window,
-    // and as the window's sink can show it. shown: placement.subSourceRect
-    // without the client's own source rectangle (wp_viewport), that is, the
-    // part of the client's picture the item shows; a sink that shows whole
-    // buffers only is not asked for anything else.
-    bool passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                              QRectF const &shown, PassThroughPlacement *out) const;
+    // Whether the window's sink can show a client buffer itself
+    // (clientbufferpassthrough.h) where the item draws it, and where that
+    // is: as the item is in its window (itemToWindow: item coordinates to
+    // window pixels; windowSize in pixels), and as the sink can show it
+    // (sinkPlaces: its can_place()). shown: placement.subSourceRect without
+    // the client's own source rectangle (wp_viewport), that is, the part of
+    // the client's picture the item shows; a sink that shows whole buffers
+    // only is not asked for anything else. No item is asked: the scene
+    // graph calls this in each frame, on the render thread, with the place
+    // the item has in that frame.
+    static bool passThroughPlacement(const TexturePlacement &placement,
+                                     const QRectF &shown,
+                                     const QSize &bufferSize,
+                                     const QTransform &itemToWindow,
+                                     const QSize &windowSize,
+                                     bool sinkPlaces,
+                                     PassThroughPlacement *out);
     // Where a buffer drawn at placement (targetRect in item coordinates, showing
     // subSourceRect of its texture) is in the window, for a sink that shows the
     // buffer itself. itemToWindow maps item coordinates to window pixels. False

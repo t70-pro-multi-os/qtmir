@@ -90,8 +90,17 @@ public:
     static bool enabled();
     static ClientBufferPassthrough &instance();
 
-    /* Render thread, during the window's frame. */
-    void offer(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer, Placement const &placement);
+    /* Render thread, during the window's frame: the buffer a hole shows, and
+     * where. A hole is rendered, and so offers, once by each renderer that
+     * draws it (the window's, and that of every effect source or layer it is
+     * in), and again when the window is rendered once more before its swap
+     * (a grab): the hole is named, and its last offer is the one that
+     * counts. Two holes that show the same buffer are two. */
+    void offer(QWindow *window, void const *hole, std::shared_ptr<mir::graphics::Buffer> const &buffer,
+               Placement const &placement);
+    /* Render thread: the hole shows no buffer after all (it is drawn black,
+     * or is gone); what it offered since the last take() is not shown. */
+    void withdraw(QWindow *window, void const *hole);
     /* Render thread, just before the window's swap: this frame's, and forget
      * them; placements[i] goes with elements[i]. False when the sink need
      * not hear: none now, and none in the frame before (which it has to stop
@@ -108,6 +117,8 @@ public:
 private:
     struct Offers
     {
+        // holes[i] offered elements[i] at placements[i]
+        std::vector<void const*> holes;
         std::vector<Element> elements;
         std::vector<Placement> placements;
         bool shownBefore{false};

@@ -60,7 +60,9 @@
 #include <QQuickItem>
 #include <QQuickRenderControl>
 #include <QQuickWindow>
+#include <private/qquickitem_p.h>
 #include <private/qquickrectangle_p.h>
+#include <private/qquickshadereffectsource_p.h>
 
 #include <array>
 #include <cstdint>
@@ -213,7 +215,10 @@ protected:
         context.doneCurrent();
     }
 
-    // One frame, as the render loop makes it; then what the window's swap would take
+    // One frame, as the render loop makes it; then what the window's swap would take.
+    // With clientPosted false, a frame the client has no new buffer for and
+    // the item is not updated in (updatePaintNode() is not called): only
+    // something else in the scene changed.
     QImage frame(std::vector<ClientBufferPassthrough::Element> *elements, bool *sinkHears = nullptr)
     {
         return frame(elements, nullptr, sinkHears);
@@ -222,8 +227,10 @@ protected:
     QImage frame(std::vector<ClientBufferPassthrough::Element> *elements,
                  std::vector<ClientBufferPassthrough::Placement> *placements, bool *sinkHears)
     {
-        mirSurface.frame++;
-        item->update();
+        if (clientPosted) {
+            mirSurface.frame++;
+            item->update();
+        }
         QCoreApplication::processEvents();
         context.makeCurrent(&surface);
         control->polishItems();
@@ -253,6 +260,7 @@ protected:
         EXPECT_NEAR(qAlpha(p), a, 2) << "at " << x << "," << y;
     }
 
+    bool clientPosted{true};
     QOpenGLContext context;
     QOffscreenSurface surface;
     QScopedPointer<QQuickRenderControl> control;
@@ -550,6 +558,195 @@ TEST_F(ProtectedContent, ASourceRectangleAndTheWindowsEdgeReachTheSink)
     EXPECT_NEAR(1080, placements[0].source.height(), 1e-6);
     EXPECT_EQ(0, placements[0].rotation);
     EXPECT_FALSE(placements[0].mirrored);
+}
+
+// Where the hole is, and whether it is one, is decided for each frame that is
+// rendered, as the item is in its window in that frame: also in the frames
+// the client has no new buffer for (a paused video; the frames between a
+// video's), in which only an ancestor moved
+
+TEST_F(ProtectedContent, AnAncestorMovedWithoutANewClientFrame)
+{
+    std::vector<ClientBufferPassthrough::Element> elements;
+    frame(&elements);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+
+    clientPosted = false;
+    turner->setX(50);
+    QImage const image = frame(&elements);
+    expectPixel(image, 240, 75, 0, 0, 0, 0);      // the hole follows in the scene
+    expectPixel(image, 60, 75, 0, 0, 255, 255);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{90, 30}, {160, 90}}), elements[0].position);
+}
+
+TEST_F(ProtectedContent, AnAncestorScaledWithoutANewClientFrame)
+{
+    std::vector<ClientBufferPassthrough::Element> elements;
+    frame(&elements);
+    ASSERT_EQ(1u, elements.size());
+
+    // As a window in the application switcher
+    clientPosted = false;
+    turner->setTransformOrigin(QQuickItem::TopLeft);
+    turner->setScale(0.5);
+    QImage const image = frame(&elements);
+    expectPixel(image, 60, 37, 0, 0, 0, 0);
+    expectPixel(image, 120, 75, 0, 0, 255, 255);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{20, 15}, {80, 45}}), elements[0].position);
+}
+
+TEST_F(ProtectedContent, TheShellTurnedWithoutANewClientFrame)
+{
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    std::vector<ClientBufferPassthrough::Element> elements;
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    frame(&elements, &placements, nullptr);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(0, placements[0].rotation);
+
+    clientPosted = false;
+    turner->setRotation(90);
+    QImage const image = frame(&elements, &placements, nullptr);
+    expectPixel(image, 205, 80, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(QRect(160, 0, 90, 160), placements[0].position);
+    EXPECT_EQ(90, placements[0].rotation);
+}
+
+TEST_F(ProtectedContent, PartWayThroughATurnWithoutANewClientFrame)
+{
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    std::vector<ClientBufferPassthrough::Element> elements;
+    bool hears = false;
+    frame(&elements);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(0, buffer->consumedCount);
+
+    clientPosted = false;
+    turner->setRotation(30);
+    QImage image = frame(&elements, &hears);
+    expectPixel(image, 148, 61, 0, 0, 0, 255);    // black, as PartWayThroughATurnIsBlack
+    EXPECT_TRUE(elements.empty());
+    EXPECT_TRUE(hears);                           // to stop showing the upright one
+    EXPECT_GT(buffer->consumedCount, 0);
+
+    // And a hole again once the turn is over
+    turner->setRotation(90);
+    image = frame(&elements);
+    expectPixel(image, 205, 80, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{160, 0}, {90, 160}}), elements[0].position);
+}
+
+TEST_F(ProtectedContent, TheSinkStartsToPlaceWithoutANewClientFrame)
+{
+    turner->setRotation(90);
+    std::vector<ClientBufferPassthrough::Element> elements;
+    QImage image = frame(&elements);
+    expectPixel(image, 205, 80, 0, 0, 0, 255);
+    EXPECT_TRUE(elements.empty());
+
+    // The window learns of its sink at its first swap
+    clientPosted = false;
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    window->update();
+    image = frame(&elements);
+    expectPixel(image, 205, 80, 0, 0, 0, 0);
+    EXPECT_EQ(1u, elements.size());
+}
+
+// A hole is rendered by every renderer that draws it: the window's, and that
+// of each effect source or layer it is in. It is one hole for the sink.
+
+TEST_F(ProtectedContent, RenderedTwiceBeforeOneSwapIsOfferedOnce)
+{
+    // As a grab of the window between two swaps
+    std::vector<ClientBufferPassthrough::Element> elements;
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    mirSurface.frame++;
+    item->update();
+    QCoreApplication::processEvents();
+    context.makeCurrent(&surface);
+    control->polishItems();
+    control->sync();
+    control->render();
+    control->render();
+    ClientBufferPassthrough::instance().take(window.data(), &elements, &placements);
+    EXPECT_EQ(1u, elements.size());
+    EXPECT_EQ(1u, placements.size());
+}
+
+TEST_F(ProtectedContent, TheLastRenderingBeforeTheSwapCounts)
+{
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    std::vector<ClientBufferPassthrough::Element> elements;
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    auto const render = [this] {
+        QCoreApplication::processEvents();
+        context.makeCurrent(&surface);
+        control->polishItems();
+        control->sync();
+        control->render();
+    };
+    item->update();
+    render();
+    turner->setX(50);
+    render();
+    ClientBufferPassthrough::instance().take(window.data(), &elements, &placements);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{90, 30}, {160, 90}}), elements[0].position);
+
+    // Black in the last one: what the one before offered is not shown
+    render();
+    turner->setRotation(30);
+    render();
+    ClientBufferPassthrough::instance().take(window.data(), &elements, &placements);
+    EXPECT_TRUE(elements.empty());
+}
+
+TEST_F(ProtectedContent, TheSourceOfAnEffectThatIsShownTooIsOfferedOnce)
+{
+    // As Lomiri's BackgroundBlur (com.lomiri.Shell enable-blur): the stage is
+    // the live source, not hidden, of a ShaderEffectSource that is on screen
+    // while the indicators or the drawer are open
+    auto *source = new QQuickShaderEffectSource(window->contentItem());
+    source->setSourceItem(turner);
+    source->setHideSource(false);
+    source->setLive(true);
+    source->setPosition(QPointF(0, 200));
+    source->setSize(QSizeF(32, 24));
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    QImage image = frame(&elements);
+    expectPixel(image, 120, 75, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+
+    source->setSourceRect(QRectF(0, 0, 300, 200));   // the panel is dragged
+    image = frame(&elements);
+    expectPixel(image, 120, 75, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+    EXPECT_EQ(0, buffer->consumedCount);
+}
+
+TEST_F(ProtectedContent, InALayerThatIsDrawnInItsPlaceItIsBlack)
+{
+    // layer.enabled, or the hidden source of an effect: the window's frame
+    // gets the layer's texture, blended, and a hole in a texture is no hole
+    // in the frame. The buffer cannot be shown there.
+    static_cast<QObject*>(QQuickItemPrivate::get(turner)->layer())->setProperty("enabled", true);
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    frame(&elements);
+    QImage const image = frame(&elements);
+    expectPixel(image, 120, 75, 0, 0, 0, 255);
+    expectPixel(image, 38, 75, 0, 0, 255, 255);
+    EXPECT_TRUE(elements.empty());
+    EXPECT_GT(buffer->consumedCount, 0);
 }
 
 // What the window's sink is asked, for the frame's holes (qtmir::passBelow())
