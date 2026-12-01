@@ -333,6 +333,7 @@ void QMirServerPrivate::run(const std::function<void()> &startCallback)
             waylandExtensions,
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 0, 0)
             miral::Decorations::always_ssd(),
+            m_systemCompositorServices,
 #endif
         });
 }

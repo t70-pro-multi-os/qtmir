@@ -23,6 +23,7 @@ Build-Depends: cmake,
                libmircore-dev (>= 2.25),
                libmiroil-dev (>= 2.25),
                libmirserver-dev (>= 2.25),
+               libmirserver-internal-dev (>= 2.28),
                libmirwayland-dev (>= 2.25),
 # this should actually be a dependency of libmir1wayland-dev:
                libwayland-dev,

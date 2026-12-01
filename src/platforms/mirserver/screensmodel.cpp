@@ -100,7 +100,13 @@ void ScreensModel::onCompositorStarting()
     updateInternal(); // must handle all hardware changes before starting the renderer
 
     m_compositing = true;
-    m_orientationSensor->start();
+    // Mir also stops and starts the compositor when it turns every output
+    // off (the system compositor services' TurnOff, with Mir on the display
+    // hardware); the sensor then stays off, as repowerd's
+    // DisplayPowerStateChange left it, until an output is on again.
+    if (anyScreenOn()) {
+        m_orientationSensor->start();
+    }
     startRenderer();
 }
 
@@ -318,6 +324,16 @@ bool ScreensModel::canUpdateExistingScreen(const PlatformScreen *screen, const m
     }
 
     return canUpdateExisting;
+}
+
+bool ScreensModel::anyScreenOn() const
+{
+    for (const auto screen : m_screenList) {
+        if (screen->used() && screen->powerMode() == mir_power_mode_on) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /*

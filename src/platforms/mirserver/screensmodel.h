@@ -104,6 +104,7 @@ private:
     bool canUpdateExistingScreen(const PlatformScreen *screen, const mir::graphics::DisplayConfigurationOutput &output);
     void startRenderer();
     void haltRenderer();
+    bool anyScreenOn() const;
 
     std::weak_ptr<mir::graphics::Display> m_display;
     std::shared_ptr<QtCompositor> m_compositor;

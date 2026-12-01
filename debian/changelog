@@ -1,3 +1,19 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro7) unstable; urgency=medium
+
+  * lomiri-system-compositor's system bus services from Lomiri's own Mir
+    server when it drives the display hardware (a KMS display platform;
+    QTMIR_SYSTEM_COMPOSITOR_SERVICES=1/0 forces it on or off), as phablet
+    (new bus policy com.lomiri.SystemCompositor.qtmir.conf):
+    com.lomiri.SystemCompositor.Display (TurnOn/TurnOff through Mir's base
+    display configuration, ActiveOutputs), .PowerButton (Press/Release),
+    .UserActivity (Activity) and .Input (pointer and touchpad settings).
+    Nested in lomiri-system-compositor nothing changes. Builds against
+    libmirserver-internal-dev.
+  * The orientation sensor is not started again when Mir restarts the
+    compositor with every output off.
+
+ -- lexia lim <limlexia@gmail.com>  Tue, 01 Dec 2026 20:10:00 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro6) unstable; urgency=medium
 
   * YUV client buffers (a video decoder's output, such as Waydroid hands

@@ -20,6 +20,15 @@ if(WITH_MIR2)
         ${CMAKE_CURRENT_SOURCE_DIR}/promptsessionlistener.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/promptsessionmanager.cpp
     )
+else()
+    # The system compositor's D-Bus services, for Lomiri's own Mir server on
+    # the display hardware: Mir 2 only (Mir 1 sessions always run under
+    # lomiri-system-compositor).
+    list(REMOVE_ITEM QTMIRSERVER_SRC
+        ${CMAKE_CURRENT_SOURCE_DIR}/systemcompositordbus.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/systemcompositorinput.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/systemcompositorservices.cpp
+    )
 endif()
 
 add_library(qtmirserver SHARED
@@ -58,7 +67,7 @@ if(QT_VERSION_MAJOR EQUAL 5)
 endif()
 
 if(WITH_MIR2)
-    target_link_libraries(qtmirserver PUBLIC PkgConfig::MIROIL)
+    target_link_libraries(qtmirserver PUBLIC PkgConfig::MIROIL PRIVATE PkgConfig::MIRSERVERINTERNAL)
 else()
     target_link_libraries(qtmirserver PUBLIC miroil PRIVATE PkgConfig::MIRRENDERERGLDEV)
 endif()

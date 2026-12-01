@@ -35,6 +35,9 @@ find_package(PkgConfig REQUIRED)
 
 if(WITH_MIR2)
     pkg_check_modules(MIRSERVER REQUIRED IMPORTED_TARGET mirserver>=2.28)
+    # The server's input, display configuration and observer interfaces, for
+    # the system compositor services (systemcompositorservices.cpp)
+    pkg_check_modules(MIRSERVERINTERNAL REQUIRED IMPORTED_TARGET mirserver-internal>=2.28)
     pkg_check_modules(MIRAL REQUIRED IMPORTED_TARGET miral>=5.6)
     pkg_check_modules(MIRCOMMON REQUIRED IMPORTED_TARGET mircommon)
     pkg_check_modules(MIRCORE REQUIRED IMPORTED_TARGET mircore)
