@@ -338,7 +338,13 @@ void qtmir::SystemCompositorServices::Self::init(mir::Server &server)
         [this](int type) {
             post([type](SystemCompositorDBus *service) { service->userActivity(type); });
         });
-    server.the_composite_event_filter()->append(eventFilter);
+    // In front of the shell, which Mir prepended when it made it: qtmir's
+    // window management policy takes every touch and pointer event
+    // (WindowManagementPolicy::handle_touch_event returns true), so a filter
+    // behind it sees key events only, and touching the screen was no user
+    // activity (repowerd turned the screen off while it was in use). The
+    // filter lets every event through.
+    server.the_composite_event_filter()->prepend(eventFilter);
 
     thread = new QThread;
     thread->setObjectName(QStringLiteral("QtMirSysComp"));
