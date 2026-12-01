@@ -15,9 +15,15 @@
  */
 
 /*
- * What MirSurfaceItem draws for protected client buffers (a secure video
- * decoder's output), rendered for real with Qt's scene graph into a
- * framebuffer object with alpha, and what it offers the window's sink.
+ * What MirSurfaceItem draws for client buffers that Qt's sampler2D shader is
+ * not for, rendered for real with Qt's scene graph into a framebuffer object
+ * with alpha:
+ *  - protected ones (a secure video decoder's output): a hole or black, and
+ *    what it offers the window's sink;
+ *  - linux-dmabuf buffers in an external-only format (a video decoder's YUV
+ *    output): sampled through their GL_TEXTURE_EXTERNAL_OES texture. The
+ *    texture here is an EGL image of an RGBA texture, which is as external
+ *    to GL's samplers as a YUV one; what a driver makes of YUV is not tested.
  *
  * Needs a display to make a GLES context on; any will do, as nothing is
  * shown: xvfb-run with Mesa's software renderer (LIBGL_ALWAYS_SOFTWARE=1,
@@ -35,6 +41,15 @@
 #include <mir/graphics/platform.h>
 #include <mir/graphics/texture.h>
 #include <mir/renderer/sw/pixel_source.h>
+#if __has_include(<mir/graphics/external_image_texture.h>)
+#include <mir/graphics/dmabuf_buffer.h>
+#include <mir/graphics/external_image_texture.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#define QTMIR_TEST_EXTERNAL_IMAGES 1
+#else
+#define QTMIR_TEST_EXTERNAL_IMAGES 0
+#endif
 
 #include <QGuiApplication>
 #include <QImage>
@@ -47,9 +62,15 @@
 #include <QQuickWindow>
 #include <private/qquickrectangle_p.h>
 
+#include <array>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 
@@ -425,6 +446,60 @@ TEST_F(ProtectedContent, NeverSampled)
     EXPECT_EQ(1, provider.asked);
 }
 
+TEST_F(ProtectedContent, ASourceRectangleDoesNotKeepItFromASinkThatOnlyShowsWholeBuffers)
+{
+    // The client shows 1920x1080 of its 1920x1088 buffer (wp_viewport). The
+    // sink (lomiri-system-compositor, nested) has no word for that; it gets
+    // the whole buffer for the box, as it did before source rectangles were read
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 1080.0 / 1088.0);
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    QImage const image = frame(&elements);
+    expectPixel(image, 120, 75, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(buffer, elements[0].buffer);
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+    EXPECT_EQ(0, elements[0].source.size.width.as_value());
+    EXPECT_EQ(0, elements[0].rotation);
+    EXPECT_FALSE(elements[0].mirrored);
+#endif
+    EXPECT_EQ(0, buffer->consumedCount);
+}
+
+TEST_F(ProtectedContent, PartlyOutsideTheWindowGoesWholeToASinkThatOnlyShowsWholeBuffers)
+{
+    // Not cut to the window: that sink is given the box as it is
+    item->setPosition(QPointF(-40, 30));
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    QImage const image = frame(&elements);
+    expectPixel(image, 60, 75, 0, 0, 0, 0);
+    expectPixel(image, 124, 75, 0, 0, 255, 255);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{-40, 30}, {160, 90}}), elements[0].position);
+}
+
+TEST_F(ProtectedContent, ABoxBetweenPixelsIsRoundedForEachKindOfSink)
+{
+    // 160.4 wide from 40.4: the hole is rasterised from 40 to 201
+    item->setPosition(QPointF(40.4, 30));
+    item->setSize(QSizeF(160.4, 90));
+    mirSurface.slots[0].extent = QRectF(0, 0, 160.4, 90);
+
+    // Whole buffers only: corner and size, each rounded, as it always was
+    std::vector<ClientBufferPassthrough::Element> elements;
+    frame(&elements);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+
+    // One that places buffers: the two corners, where the hole's edges are
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    frame(&elements);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {161, 90}}), elements[0].position);
+}
+
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
 TEST_F(ProtectedContent, TurnedGoesToASinkThatCanPlace)
 {
@@ -463,6 +538,335 @@ TEST_F(ProtectedContent, ASourceRectangleAndTheWindowsEdgeReachTheSink)
     EXPECT_EQ(0, elements[0].rotation);
 }
 #endif
+
+#if QTMIR_TEST_EXTERNAL_IMAGES
+
+namespace {
+
+// As Mir's texture of a linux-dmabuf buffer in an external-only format
+// (DMABufTex, mir2 patch 4011): on GL_TEXTURE_EXTERNAL_OES and nowhere else
+class ExternalTexture : public mg::gl::Texture, public mg::gl::ExternalImageTexture
+{
+public:
+    using Texel = std::array<GLubyte, 4>;
+
+    // One colour per row, the top row first (premultiplied RGBA). Null, and
+    // why, where the GL here has no external images.
+    static std::shared_ptr<ExternalTexture> create(std::vector<Texel> const &rows, std::string *whyNot)
+    {
+        EGLDisplay const display = eglGetCurrentDisplay();
+        EGLContext const eglContext = eglGetCurrentContext();
+        QOpenGLContext *const context = QOpenGLContext::currentContext();
+        if (display == EGL_NO_DISPLAY || eglContext == EGL_NO_CONTEXT || !context) {
+            *whyNot = "the context is not an EGL one";
+            return nullptr;
+        }
+        char const *const eglExtensions = eglQueryString(display, EGL_EXTENSIONS);
+        if (!eglExtensions || !strstr(eglExtensions, "EGL_KHR_gl_texture_2D_image")) {
+            *whyNot = "no EGL_KHR_gl_texture_2D_image";
+            return nullptr;
+        }
+        if (!context->hasExtension("GL_OES_EGL_image_external")) {
+            *whyNot = "no GL_OES_EGL_image_external";
+            return nullptr;
+        }
+        auto const createImage = reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
+        auto const destroyImage = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
+        typedef void (*ImageTargetTexture)(GLenum, void *);
+        auto const imageTargetTexture =
+            reinterpret_cast<ImageTargetTexture>(eglGetProcAddress("glEGLImageTargetTexture2DOES"));
+        if (!createImage || !destroyImage || !imageTargetTexture) {
+            *whyNot = "no eglCreateImageKHR or glEGLImageTargetTexture2DOES";
+            return nullptr;
+        }
+
+        QOpenGLFunctions *const f = context->functions();
+        std::vector<GLubyte> pixels;
+        for (auto const &row : rows) {
+            for (int column = 0; column < 2; column++)
+                pixels.insert(pixels.end(), row.begin(), row.end());
+        }
+        GLuint source = 0;
+        f->glGenTextures(1, &source);
+        f->glBindTexture(GL_TEXTURE_2D, source);
+        f->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, GLsizei(rows.size()), 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                        pixels.data());
+        f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        f->glBindTexture(GL_TEXTURE_2D, 0);
+
+        EGLint const attributes[] = {EGL_GL_TEXTURE_LEVEL_KHR, 0, EGL_NONE};
+        EGLImageKHR const image = createImage(display, eglContext, EGL_GL_TEXTURE_2D_KHR,
+                                              reinterpret_cast<EGLClientBuffer>(quintptr(source)), attributes);
+        if (image == EGL_NO_IMAGE_KHR) {
+            f->glDeleteTextures(1, &source);
+            *whyNot = "no EGL image of a texture";
+            return nullptr;
+        }
+        while (f->glGetError() != GL_NO_ERROR) {}
+        GLuint external = 0;
+        f->glGenTextures(1, &external);
+        f->glBindTexture(externalTarget, external);
+        imageTargetTexture(externalTarget, image);
+        f->glTexParameteri(externalTarget, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        f->glTexParameteri(externalTarget, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        f->glBindTexture(externalTarget, 0);
+        bool const failed = f->glGetError() != GL_NO_ERROR;
+        // The texture keeps the image's memory, as DMABufTex's does
+        destroyImage(display, image);
+        if (failed) {
+            f->glDeleteTextures(1, &external);
+            f->glDeleteTextures(1, &source);
+            *whyNot = "the EGL image could not be bound to GL_TEXTURE_EXTERNAL_OES";
+            return nullptr;
+        }
+        return std::shared_ptr<ExternalTexture>(new ExternalTexture(source, external));
+    }
+
+    ~ExternalTexture() override
+    {
+        if (auto *const context = QOpenGLContext::currentContext()) {
+            context->functions()->glDeleteTextures(1, &m_external);
+            context->functions()->glDeleteTextures(1, &m_source);
+        }
+    }
+
+    mg::gl::Program const &shader(mg::gl::ProgramFactory &) const override
+    {
+        throw std::logic_error{"Mir's renderer is not here"};
+    }
+    Layout layout() const override { return Layout::TopRowFirst; }
+    // What DMABufTex does: the external target. Not for a sampler2D.
+    void bind() override
+    {
+        ++boundForMirsShader;
+        QOpenGLContext::currentContext()->functions()->glBindTexture(externalTarget, m_external);
+    }
+    auto tex_id() const -> GLuint override { return m_external; }
+    void add_syncpoint() override {}
+
+    auto has_external_image() const -> bool override { return true; }
+    auto external_tex_id() const -> GLuint override { return m_external; }
+    void bind_external() override
+    {
+        ++boundExternal;
+        QOpenGLContext::currentContext()->functions()->glBindTexture(externalTarget, m_external);
+    }
+
+    int boundForMirsShader{0};
+    int boundExternal{0};
+
+private:
+    static constexpr GLenum externalTarget{0x8D65};     // GL_TEXTURE_EXTERNAL_OES
+
+    ExternalTexture(GLuint source, GLuint external) : m_source(source), m_external(external) {}
+
+    GLuint const m_source;
+    GLuint const m_external;
+};
+
+// A linux-dmabuf buffer, as far as qtmir looks at one: what it is, never its memory
+class DmabufBuffer : public mg::Buffer, public mg::DMABufBuffer
+{
+public:
+    DmabufBuffer(QSize size, uint32_t fourcc) : m_size(size), m_fourcc(fourcc) {}
+
+    auto id() const -> mg::BufferID override { return mg::BufferID{2}; }
+    auto size() const -> mir::geometry::Size override { return {m_size.width(), m_size.height()}; }
+    // What Mir says of formats it does not know, the YUV ones among them
+    auto pixel_format() const -> MirPixelFormat override { return mir_pixel_format_argb_8888; }
+    auto native_buffer_base() -> mg::NativeBufferBase* override { return this; }
+    auto map_readable() const -> std::unique_ptr<mir::renderer::software::Mapping<std::byte const>> override
+    {
+        ADD_FAILURE() << "the buffer was read";
+        throw std::logic_error{"not mapped here"};
+    }
+
+    auto format() const -> mg::DRMFormat override { return mg::DRMFormat{m_fourcc}; }
+    auto modifier() const -> std::optional<uint64_t> override { return std::nullopt; }
+    auto planes() const -> std::vector<PlaneDescriptor> const& override { return m_planes; }
+    auto layout() const -> mg::gl::Texture::Layout override { return mg::gl::Texture::Layout::TopRowFirst; }
+
+private:
+    QSize const m_size;
+    uint32_t const m_fourcc;
+    std::vector<PlaneDescriptor> const m_planes;
+};
+
+class OneTexture : public NoTextures
+{
+public:
+    auto as_texture(std::shared_ptr<mg::Buffer>) -> std::shared_ptr<mg::gl::Texture> override
+    {
+        ++asked;
+        return texture;
+    }
+
+    std::shared_ptr<mg::gl::Texture> texture;
+};
+
+uint32_t const fourccNV12{0x3231564e};
+uint32_t const fourccARGB8888{0x34325241};
+
+class ExternalImages : public ProtectedContent
+{
+protected:
+    void TearDown() override
+    {
+        if (window)
+            context.makeCurrent(&surface);
+        sgTexture = nullptr;
+        ProtectedContent::TearDown();
+        // After the item and the surface's slots let go of it, with the context
+        if (window.isNull() && context.isValid() && context.makeCurrent(&surface)) {
+            texture.reset();
+            textures.texture.reset();
+            context.doneCurrent();
+        }
+    }
+
+    // In the surface's place: an external-only dma-buf of four rows, red,
+    // green, white and nothing (transparent). False, and why, where the GL
+    // here cannot make an external texture.
+    bool show(uint32_t fourcc, std::string *whyNot)
+    {
+        context.makeCurrent(&surface);
+        texture = ExternalTexture::create({{{255, 0, 0, 255}}, {{0, 255, 0, 255}}, {{255, 255, 255, 255}}, {{0, 0, 0, 0}}},
+                                          whyNot);
+        if (!texture)
+            return false;
+        textures.texture = texture;
+        dmabuf = std::make_shared<DmabufBuffer>(QSize(2, 4), fourcc);
+        sgTexture = new MirBufferSGTexture;
+        sgTexture->setBuffer(dmabuf, textures);
+        sgTexture->setTextureSize(QSize(160, 90));
+        mirSurface.slots[0].texture = QSharedPointer<QSGTexture>(sgTexture);
+        // Row edges are at whole and half pixels: no filtering across them
+        item->setSmooth(false);
+        return true;
+    }
+
+    OneTexture textures;
+    std::shared_ptr<ExternalTexture> texture;
+    std::shared_ptr<DmabufBuffer> dmabuf;
+    MirBufferSGTexture *sgTexture{nullptr};
+};
+
+} // namespace
+
+// The item is at (40,30), 160x90: four rows of 22.5 pixels
+
+TEST_F(ExternalImages, AYuvDmabufIsSampledThroughItsExternalTexture)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+
+    EXPECT_TRUE(sgTexture->hasBuffer());
+    EXPECT_TRUE(sgTexture->hasExternalImage());
+    EXPECT_TRUE(sgTexture->externalImageOnly());
+    EXPECT_FALSE(sgTexture->isProtected());
+    // Mir calls every format it does not know one with alpha
+    EXPECT_FALSE(sgTexture->hasAlphaChannel());
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    QImage const image = frame(&elements);
+    expectPixel(image, 120, 41, 255, 0, 0, 255);
+    expectPixel(image, 120, 63, 0, 255, 0, 255);
+    expectPixel(image, 120, 86, 255, 255, 255, 255);
+    // Drawn as opaque: what the texture holds is what the frame gets
+    expectPixel(image, 120, 108, 0, 0, 0, 0);
+    expectPixel(image, 41, 41, 255, 0, 0, 255);
+    expectPixel(image, 198, 41, 255, 0, 0, 255);
+    expectPixel(image, 38, 41, 0, 0, 255, 255);
+    expectPixel(image, 202, 41, 0, 0, 255, 255);
+    expectPixel(image, 120, 28, 0, 0, 255, 255);
+    expectPixel(image, 120, 122, 0, 0, 255, 255);
+
+    // Never on a sampler2D, and nothing for the sink
+    EXPECT_GT(texture->boundExternal, 0);
+    EXPECT_EQ(0, texture->boundForMirsShader);
+    EXPECT_TRUE(elements.empty());
+}
+
+TEST_F(ExternalImages, OneWithAlphaIsBlended)
+{
+    std::string whyNot;
+    if (!show(fourccARGB8888, &whyNot))
+        GTEST_SKIP() << whyNot;
+
+    EXPECT_TRUE(sgTexture->externalImageOnly());
+    EXPECT_TRUE(sgTexture->hasAlphaChannel());
+
+    QImage const image = frame(nullptr);
+    expectPixel(image, 120, 41, 255, 0, 0, 255);
+    expectPixel(image, 120, 108, 0, 0, 255, 255);
+    EXPECT_EQ(0, texture->boundForMirsShader);
+}
+
+TEST_F(ExternalImages, OnlyThePartTheClientShows)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    // wp_viewport: the top two of the four rows, in the same place
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 0.5);
+
+    QImage const image = frame(nullptr);
+    expectPixel(image, 120, 33, 255, 0, 0, 255);
+    expectPixel(image, 120, 72, 255, 0, 0, 255);
+    expectPixel(image, 120, 78, 0, 255, 0, 255);
+    expectPixel(image, 120, 117, 0, 255, 0, 255);
+}
+
+TEST_F(ExternalImages, CroppedByItsItemAndTheClient)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    // The client shows the lower three rows (30 pixels each); the item, half
+    // as high, the upper half of that: green down to y = 60, then white
+    mirSurface.slots[0].source = QRectF(0, 0.25, 1, 0.75);
+    item->setFillMode(MirSurfaceItem::PadOrCrop);
+    item->setSize(QSizeF(160, 45));
+
+    QImage const image = frame(nullptr);
+    expectPixel(image, 120, 32, 0, 255, 0, 255);
+    expectPixel(image, 120, 58, 0, 255, 0, 255);
+    expectPixel(image, 120, 62, 255, 255, 255, 255);
+    expectPixel(image, 120, 73, 255, 255, 255, 255);
+    expectPixel(image, 120, 77, 0, 0, 255, 255);
+}
+
+TEST_F(ExternalImages, FadesWithItsWindow)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    turner->setOpacity(0.5);
+
+    QImage const image = frame(nullptr);
+    expectPixel(image, 120, 41, 128, 0, 128, 255);
+    expectPixel(image, 120, 63, 0, 128, 128, 255);
+}
+
+TEST_F(ExternalImages, TurnedWithTheShell)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    turner->setRotation(90);
+
+    // The item's 160x90 turned about the window's centre (160,120): x 160..250,
+    // y 0..160, and its top row is now the right hand column
+    QImage const image = frame(nullptr);
+    expectPixel(image, 239, 80, 255, 0, 0, 255);
+    expectPixel(image, 216, 80, 0, 255, 0, 255);
+    expectPixel(image, 194, 80, 255, 255, 255, 255);
+    expectPixel(image, 156, 80, 0, 0, 255, 255);
+}
+
+#endif // QTMIR_TEST_EXTERNAL_IMAGES
 
 #endif // QTMIR_CLIENT_BUFFER_PASSTHROUGH && Qt 5
 

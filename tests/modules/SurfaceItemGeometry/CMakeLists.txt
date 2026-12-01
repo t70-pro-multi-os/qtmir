@@ -15,9 +15,10 @@ target_link_libraries(surfaceitemgeometry_test PRIVATE
 add_test(NAME SurfaceItemGeometry COMMAND surfaceitemgeometry_test)
 
 # What MirSurfaceItem draws for protected client buffers and offers the
-# window's sink, rendered with Qt's scene graph. Needs a display to make a
-# GLES context on (xvfb-run with Mesa's software renderer will do); without
-# one it tests nothing and passes.
+# window's sink, and for dma-bufs in an external-only format (YUV), rendered
+# with Qt's scene graph. Needs a display to make a GLES context on (xvfb-run
+# with Mesa's software renderer will do); without one it tests nothing and
+# passes.
 if(QT_VERSION_MAJOR EQUAL 5)
     add_executable(surfaceitem_protected_test
         protectedcontent_test.cpp
@@ -30,6 +31,7 @@ if(QT_VERSION_MAJOR EQUAL 5)
     target_link_libraries(surfaceitem_protected_test PRIVATE
         qtmirapplication
         Qt::QuickPrivate
+        PkgConfig::EGL
         GTest::gtest
     )
 

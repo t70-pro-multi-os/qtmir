@@ -1,11 +1,13 @@
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; urgency=medium
 
-  * Video with Mir on the display hardware (graphics mode K; nested in
-    lomiri-system-compositor, mode H, nothing is drawn or handed on
-    differently unless noted):
+  * Video with Mir on the display hardware (graphics mode K). Nested in
+    lomiri-system-compositor (mode H) nothing is drawn or handed on
+    differently, but for the first item:
     - A client's wp_viewport source rectangle is honoured: only that part
-      of the buffer is drawn (a decoder's padding rows were drawn too).
-      Both modes.
+      of the buffer is drawn (a decoder's padding rows were drawn too, and
+      a cropped layer was squeezed into its place). Both modes;
+      QTMIR_VIEWPORT_SOURCE=0 in the environment brings the stretched whole
+      buffer back.
     - YUV dma-bufs in a format the driver imports as external-only (NV12,
       MediaTek's 16x32 tiles) are drawn by the samplerExternalOES node
       libhybris' YUV buffers already use (needs mir2 patch 4011), opaque.
@@ -19,13 +21,16 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; u
       or mirrored, shows a part of the buffer (source rectangle, cropped by
       the item), and is cut to the window, for a sink that can place
       buffers so (mir2 patch 4012, ClientBufferPassthroughSink::can_place()).
-      For a sink that cannot (lomiri-system-compositor), and part way
-      through a rotation, the place is black, as it was.
+      A sink that cannot (lomiri-system-compositor) is given what it was
+      given before, by the same rule and with the same numbers: the whole
+      buffer for the item's box when the item shows all of the client's
+      picture upright, whatever source rectangle the client set; otherwise,
+      and part way through a rotation, the place is black, as it was.
     - A hole under an item that is fading takes that item's share away from
       the scene below it (Qt 5), instead of not being there.
   * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
-    it draws for protected buffers (rendered; needs a display, such as
-    xvfb-run with Mesa's software renderer).
+    it draws for protected buffers and for external-only dma-bufs (rendered;
+    needs a display, such as xvfb-run with Mesa's software renderer).
 
  -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 08:00:00 +0900
 
