@@ -103,9 +103,12 @@ public:
     using PassThroughPlacement = qtmir::ClientBufferPassthrough::Placement;
     // Whether the texture is a client buffer for the sink to show instead
     // (clientbufferpassthrough.h), and where: as this item is in its window,
-    // and as the window's sink can show it.
+    // and as the window's sink can show it. shown: placement.subSourceRect
+    // without the client's own source rectangle (wp_viewport), that is, the
+    // part of the client's picture the item shows; a sink that shows whole
+    // buffers only is not asked for anything else.
     bool passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                              PassThroughPlacement *out) const;
+                              QRectF const &shown, PassThroughPlacement *out) const;
     // Where a buffer drawn at placement (targetRect in item coordinates, showing
     // subSourceRect of its texture) is in the window, for a sink that shows the
     // buffer itself. itemToWindow maps item coordinates to window pixels. False

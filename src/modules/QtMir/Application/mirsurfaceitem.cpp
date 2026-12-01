@@ -650,7 +650,9 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 #endif
 
     // One node per visible texture, index 0 included with no special case.
-    struct Painted { QSGTexture *texture; TexturePlacement placement; };
+    // shown: the part the item shows of what the client shows in the extent
+    // (placement.subSourceRect before the client's own source rectangle)
+    struct Painted { QSGTexture *texture; TexturePlacement placement; QRectF shown; };
     const QRectF wholeTexture(0, 0, 1, 1);
     std::vector<Painted> painted;
     painted.reserve(subtextures.size());
@@ -668,6 +670,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                                      boundingRect(), m_fillMode, &placement)) {
             continue;
         }
+        const QRectF shown = placement.subSourceRect;
         if (sub.source != wholeTexture) {
             // The client shows a part of its buffer in the extent (wp_viewport)
             const QRectF &part = placement.subSourceRect;
@@ -676,7 +679,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                                              part.width() * sub.source.width(),
                                              part.height() * sub.source.height());
         }
-        painted.push_back({sub.texture.data(), placement});
+        painted.push_back({sub.texture.data(), placement, shown});
     }
 
     // A plain root: it draws nothing, so children are all equal and drawn in the order
@@ -709,7 +712,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             // Protected video, never sampled: a hole the sink shows the
             // buffer in, or black where it cannot be shown as it is placed.
             PassThroughPlacement where;
-            bool const passed = passThroughPlacement(p.texture, p.placement, &where);
+            bool const passed = passThroughPlacement(p.texture, p.placement, p.shown, &where);
             auto *hole = dynamic_cast<PassthroughHoleNode*>(child);
             if (hole) {
                 child = child->nextSibling();
@@ -792,7 +795,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
 bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                                          PassThroughPlacement *out) const
+                                          QRectF const &shown, PassThroughPlacement *out) const
 {
     auto const mirTexture = dynamic_cast<MirBufferSGTexture*>(texture);
     if (!mirTexture || !canPassThrough(mirTexture->buffer()) || !window())
@@ -805,17 +808,32 @@ bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement 
     qreal const dpr = window()->effectiveDevicePixelRatio();
     itemToWindow *= QTransform::fromScale(dpr, dpr);
 
+    auto const size = mirTexture->buffer()->size();
+    QSize const bufferSize(size.width.as_int(), size.height.as_int());
+
+    if (ClientBufferPassthrough::instance().canPlace(window())) {
+        return computePassThroughPlacement(placement, bufferSize, itemToWindow, window()->size() * dpr, out);
+    }
+
     // A sink that only shows whole upright buffers (the host compositor,
-    // nested) places them as they are, also when partly outside the window.
-    bool const canPlace = ClientBufferPassthrough::instance().canPlace(window());
-    auto const bufferSize = mirTexture->buffer()->size();
-    if (!computePassThroughPlacement(placement,
-                                     QSize(bufferSize.width.as_int(), bufferSize.height.as_int()),
-                                     itemToWindow,
-                                     canPlace ? window()->size() * dpr : QSize(),
-                                     out))
+    // nested): exactly what it was given before there were placements. The
+    // buffer goes there when the item shows all of what the client shows,
+    // upright, and the sink scales the whole buffer into that box, also
+    // when it is partly outside the window. A source rectangle of the
+    // client's is not said (the sink has no word for it) and does not keep
+    // the buffer from being handed on; the box is rounded as it always was
+    // (corner and size, not the two corners).
+    PassThroughPlacement whole;
+    if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown}, bufferSize, itemToWindow,
+                                     QSize(), &whole)
+            || !whole.plain())
         return false;
-    return canPlace || out->plain();
+    QRectF const box = itemToWindow.mapRect(placement.targetRect);
+    whole.position = QRect(qRound(box.x()), qRound(box.y()), qRound(box.width()), qRound(box.height()));
+    if (whole.position.isEmpty())
+        return false;
+    *out = whole;
+    return true;
 }
 
 bool MirSurfaceItem::computePassThroughPlacement(const TexturePlacement &placement,

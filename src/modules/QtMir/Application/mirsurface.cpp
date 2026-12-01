@@ -397,10 +397,15 @@ QSize sizeOf(mir::geometry::Rectangle const& rect)
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
 // The part of its buffer a renderable shows (Renderable::src_bounds(), buffer
 // pixels; a client's wp_viewport source rectangle), normalised to the buffer.
-// All of it for anything that is not a proper part of the buffer.
+// All of it for anything that is not a proper part of the buffer, and always
+// with QTMIR_VIEWPORT_SOURCE=0 in the environment: the whole buffer is then
+// stretched over the extent, as it was before source rectangles were read.
 QRectF sourceOf(mir::geometry::RectangleD const& bounds, mir::geometry::Size const& bufferSize)
 {
     const QRectF whole(0, 0, 1, 1);
+    static const bool honoured = qgetenv("QTMIR_VIEWPORT_SOURCE") != "0";
+    if (!honoured)
+        return whole;
     const qreal width = bufferSize.width.as_int();
     const qreal height = bufferSize.height.as_int();
     if (width <= 0 || height <= 0)
