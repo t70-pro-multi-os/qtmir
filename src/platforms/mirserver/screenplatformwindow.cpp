@@ -221,8 +221,9 @@ void ScreenPlatformWindow::swapBuffers()
         // Nested with Mir's switch on, the host hears every frame, as before;
         // otherwise only frames with holes, and the first one without.
         std::vector<mir::graphics::ClientBufferPassthroughSink::Element> elements;
-        if (passthrough.take(window(), &elements) || qtmir::ClientBufferPassthrough::enabled())
-            scrn->passBelow(elements);
+        std::vector<qtmir::ClientBufferPassthrough::Placement> placements;
+        if (passthrough.take(window(), &elements, &placements) || qtmir::ClientBufferPassthrough::enabled())
+            scrn->passBelow(elements, placements);
     }
 #endif
     if (scrn) scrn->swapBuffers();

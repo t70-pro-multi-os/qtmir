@@ -536,13 +536,14 @@ void PlatformScreen::setMirDisplayBuffer(mir::graphics::DisplayBuffer *buffer, m
 #endif
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-void PlatformScreen::passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements)
+void PlatformScreen::passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements,
+                               std::vector<qtmir::ClientBufferPassthrough::Placement> const &placements)
 {
     auto const sink = m_displaySink
         ? m_displaySink->acquire_compatible_allocator<mir::graphics::ClientBufferPassthroughSink>()
         : nullptr;
     /* Every frame, also with none, so that the host stops showing the last ones. */
-    if (sink && sink->pass_below(elements))
+    if (qtmir::passBelow(sink, elements, placements))
         return;
     if (elements.empty())
         return;

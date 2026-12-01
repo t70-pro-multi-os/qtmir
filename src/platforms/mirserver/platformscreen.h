@@ -139,8 +139,10 @@ protected:
 #endif
     void swapBuffers();
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-    // Client buffers for the sink to show below this frame (see clientbufferpassthrough.h).
-    void passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements);
+    // Client buffers for the sink to show below this frame (see clientbufferpassthrough.h);
+    // placements[i] goes with elements[i]. Other than plain placements only when passBelowCanPlace().
+    void passBelow(std::vector<mir::graphics::ClientBufferPassthroughSink::Element> const &elements,
+                   std::vector<qtmir::ClientBufferPassthrough::Placement> const &placements);
     // Whether the sink shows them cropped, turned or mirrored as well (its can_place()).
     bool passBelowCanPlace();
 #endif

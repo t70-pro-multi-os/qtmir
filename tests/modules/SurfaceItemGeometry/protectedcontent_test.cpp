@@ -216,6 +216,12 @@ protected:
     // One frame, as the render loop makes it; then what the window's swap would take
     QImage frame(std::vector<ClientBufferPassthrough::Element> *elements, bool *sinkHears = nullptr)
     {
+        return frame(elements, nullptr, sinkHears);
+    }
+
+    QImage frame(std::vector<ClientBufferPassthrough::Element> *elements,
+                 std::vector<ClientBufferPassthrough::Placement> *placements, bool *sinkHears)
+    {
         mirSurface.frame++;
         item->update();
         QCoreApplication::processEvents();
@@ -226,11 +232,15 @@ protected:
         context.functions()->glFlush();
         QImage const image = fbo->toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
         std::vector<ClientBufferPassthrough::Element> taken;
-        bool const hears = ClientBufferPassthrough::instance().take(window.data(), &taken);
+        std::vector<ClientBufferPassthrough::Placement> takenPlacements;
+        bool const hears = ClientBufferPassthrough::instance().take(window.data(), &taken, &takenPlacements);
+        EXPECT_EQ(taken.size(), takenPlacements.size());
         if (sinkHears)
             *sinkHears = hears;
         if (elements)
             *elements = taken;
+        if (placements)
+            *placements = takenPlacements;
         return image;
     }
 
@@ -454,16 +464,13 @@ TEST_F(ProtectedContent, ASourceRectangleDoesNotKeepItFromASinkThatOnlyShowsWhol
     mirSurface.slots[0].source = QRectF(0, 0, 1, 1080.0 / 1088.0);
 
     std::vector<ClientBufferPassthrough::Element> elements;
-    QImage const image = frame(&elements);
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    QImage const image = frame(&elements, &placements, nullptr);
     expectPixel(image, 120, 75, 0, 0, 0, 0);
     ASSERT_EQ(1u, elements.size());
     EXPECT_EQ(buffer, elements[0].buffer);
     EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
-#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
-    EXPECT_EQ(0, elements[0].source.size.width.as_value());
-    EXPECT_EQ(0, elements[0].rotation);
-    EXPECT_FALSE(elements[0].mirrored);
-#endif
+    EXPECT_TRUE(placements[0].plain());
     EXPECT_EQ(0, buffer->consumedCount);
 }
 
@@ -500,22 +507,27 @@ TEST_F(ProtectedContent, ABoxBetweenPixelsIsRoundedForEachKindOfSink)
     EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {161, 90}}), elements[0].position);
 }
 
-#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+// The window says whether its sink places buffers (setCanPlace(); Mir's
+// ClientBufferPassthroughSink::can_place(), mir2 patch 4012)
+
 TEST_F(ProtectedContent, TurnedGoesToASinkThatCanPlace)
 {
     ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
     turner->setRotation(90);
 
     std::vector<ClientBufferPassthrough::Element> elements;
-    QImage const image = frame(&elements);
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    QImage const image = frame(&elements, &placements, nullptr);
 
     expectPixel(image, 205, 80, 0, 0, 0, 0);
     expectPixel(image, 156, 80, 0, 0, 255, 255);
     ASSERT_EQ(1u, elements.size());
     EXPECT_EQ((mir::geometry::Rectangle{{160, 0}, {90, 160}}), elements[0].position);
-    EXPECT_EQ(90, elements[0].rotation);
-    EXPECT_FALSE(elements[0].mirrored);
-    EXPECT_EQ(0, elements[0].source.size.width.as_value());   // all of the buffer
+    EXPECT_EQ(QRect(160, 0, 90, 160), placements[0].position);
+    EXPECT_EQ(90, placements[0].rotation);
+    EXPECT_FALSE(placements[0].mirrored);
+    EXPECT_TRUE(placements[0].source.isEmpty());   // all of the buffer
+    EXPECT_FALSE(placements[0].plain());
     EXPECT_EQ(0, buffer->consumedCount);
 }
 
@@ -528,14 +540,144 @@ TEST_F(ProtectedContent, ASourceRectangleAndTheWindowsEdgeReachTheSink)
     item->setPosition(QPointF(-40, 30));
 
     std::vector<ClientBufferPassthrough::Element> elements;
-    frame(&elements);
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    frame(&elements, &placements, nullptr);
     ASSERT_EQ(1u, elements.size());
     EXPECT_EQ((mir::geometry::Rectangle{{0, 30}, {120, 90}}), elements[0].position);
-    EXPECT_NEAR(480, elements[0].source.top_left.x.as_value(), 1e-6);
-    EXPECT_NEAR(0, elements[0].source.top_left.y.as_value(), 1e-6);
-    EXPECT_NEAR(1440, elements[0].source.size.width.as_value(), 1e-6);
-    EXPECT_NEAR(1080, elements[0].source.size.height.as_value(), 1e-6);
-    EXPECT_EQ(0, elements[0].rotation);
+    EXPECT_NEAR(480, placements[0].source.x(), 1e-6);
+    EXPECT_NEAR(0, placements[0].source.y(), 1e-6);
+    EXPECT_NEAR(1440, placements[0].source.width(), 1e-6);
+    EXPECT_NEAR(1080, placements[0].source.height(), 1e-6);
+    EXPECT_EQ(0, placements[0].rotation);
+    EXPECT_FALSE(placements[0].mirrored);
+}
+
+// What the window's sink is asked, for the frame's holes (qtmir::passBelow())
+
+namespace {
+
+// A sink as lomiri-system-compositor's output is one: pass_below() alone
+class WholeBufferSink : public mg::ClientBufferPassthroughSink
+{
+public:
+    auto pass_below(std::vector<Element> const &elements) -> bool override
+    {
+        ++passCalls;
+        passed = elements;
+        return accepts;
+    }
+
+    bool accepts{true};
+    int passCalls{0};
+    std::vector<Element> passed;
+};
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+// A sink as a KMS display with a blitter is one
+class PlacingSink : public WholeBufferSink
+{
+public:
+    auto can_place() const -> bool override { return true; }
+    auto place_below(std::vector<Element> const &elements, std::vector<Placement> const &placements)
+        -> bool override
+    {
+        ++placeCalls;
+        placed = elements;
+        placedAs = placements;
+        return accepts;
+    }
+
+    int placeCalls{0};
+    std::vector<Element> placed;
+    std::vector<Placement> placedAs;
+};
+#endif
+
+ClientBufferPassthrough::Element anElement(QRect const &position)
+{
+    return {std::make_shared<ProtectedBuffer>(QSize(1920, 1088)),
+            mir::geometry::Rectangle{{position.x(), position.y()}, {position.width(), position.height()}}};
+}
+
+} // namespace
+
+TEST(PassBelow, PlainPlacementsAreWhatEverySinkWasGivenBefore)
+{
+    WholeBufferSink sink;
+    ClientBufferPassthrough::Placement plain;
+    plain.position = QRect(40, 30, 160, 90);
+    auto const element = anElement(plain.position);
+
+    EXPECT_TRUE(passBelow(&sink, {element}, {plain}));
+    EXPECT_EQ(1, sink.passCalls);
+    ASSERT_EQ(1u, sink.passed.size());
+    EXPECT_EQ(element.buffer, sink.passed[0].buffer);
+    EXPECT_EQ(element.position, sink.passed[0].position);
+
+    // A frame with none: the sink hears, to stop showing the last ones
+    EXPECT_TRUE(passBelow(&sink, {}, {}));
+    EXPECT_EQ(2, sink.passCalls);
+    EXPECT_TRUE(sink.passed.empty());
+
+    sink.accepts = false;
+    EXPECT_FALSE(passBelow(&sink, {element}, {plain}));
+    EXPECT_FALSE(passBelow(nullptr, {element}, {plain}));
+}
+
+TEST(PassBelow, OtherThanPlainIsNotForASinkThatCannotPlace)
+{
+    WholeBufferSink sink;
+    ClientBufferPassthrough::Placement turned;
+    turned.position = QRect(160, 0, 90, 160);
+    turned.rotation = 90;
+    auto const element = anElement(turned.position);
+    sink.passed.push_back(element);
+
+    EXPECT_FALSE(passBelow(&sink, {element}, {turned}));
+    // Told to show none: not last frame's in this frame's hole
+    EXPECT_EQ(1, sink.passCalls);
+    EXPECT_TRUE(sink.passed.empty());
+}
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+TEST(PassBelow, ASinkThatPlacesGetsThePlacements)
+{
+    PlacingSink sink;
+    ClientBufferPassthrough::Placement cropped, turned;
+    cropped.position = QRect(0, 30, 120, 90);
+    cropped.source = QRectF(480, 0, 1440, 1080);
+    turned.position = QRect(160, 0, 90, 160);
+    turned.rotation = 270;
+    turned.mirrored = true;
+    auto const first = anElement(cropped.position);
+    auto const second = anElement(turned.position);
+
+    EXPECT_TRUE(passBelow(&sink, {first, second}, {cropped, turned}));
+    EXPECT_EQ(1, sink.placeCalls);
+    EXPECT_EQ(0, sink.passCalls);
+    ASSERT_EQ(2u, sink.placed.size());
+    ASSERT_EQ(2u, sink.placedAs.size());
+    EXPECT_EQ(first.buffer, sink.placed[0].buffer);
+    EXPECT_EQ((mir::geometry::Rectangle{{0, 30}, {120, 90}}), sink.placed[0].position);
+    EXPECT_EQ((mir::geometry::RectangleD{{480, 0}, {1440, 1080}}), sink.placedAs[0].source);
+    EXPECT_EQ(0, sink.placedAs[0].rotation);
+    EXPECT_FALSE(sink.placedAs[0].mirrored);
+    EXPECT_EQ(second.buffer, sink.placed[1].buffer);
+    // All of the buffer is said with an empty source
+    EXPECT_FALSE(sink.placedAs[1].source.size.width.as_value() > 0);
+    EXPECT_EQ(270, sink.placedAs[1].rotation);
+    EXPECT_TRUE(sink.placedAs[1].mirrored);
+
+    sink.accepts = false;
+    EXPECT_FALSE(passBelow(&sink, {first, second}, {cropped, turned}));
+
+    // All plain: through pass_below(), which such a sink has as well
+    ClientBufferPassthrough::Placement plain;
+    plain.position = QRect(40, 30, 160, 90);
+    sink.accepts = true;
+    EXPECT_TRUE(passBelow(&sink, {anElement(plain.position)}, {plain}));
+    EXPECT_EQ(1, sink.passCalls);
+    EXPECT_EQ(2, sink.placeCalls);
 }
 #endif
 

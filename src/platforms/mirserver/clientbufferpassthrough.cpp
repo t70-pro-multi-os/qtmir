@@ -43,24 +43,19 @@ void qtmir::ClientBufferPassthrough::offer(
     Element element{
         buffer,
         mir::geometry::Rectangle{{position.x(), position.y()}, {position.width(), position.height()}}};
-#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
-    if (!placement.source.isEmpty()) {
-        auto const &source = placement.source;
-        element.source = mir::geometry::RectangleD{
-            {source.x(), source.y()}, {source.width(), source.height()}};
-    }
-    element.mirrored = placement.mirrored;
-    element.rotation = placement.rotation;
-#endif
 
     QMutexLocker lock(&m_mutex);
-    m_offers[window].elements.push_back(std::move(element));
+    auto &offers = m_offers[window];
+    offers.elements.push_back(std::move(element));
+    offers.placements.push_back(placement);
     m_used.store(true, std::memory_order_relaxed);
 }
 
-bool qtmir::ClientBufferPassthrough::take(QWindow *window, std::vector<Element> *elements)
+bool qtmir::ClientBufferPassthrough::take(
+    QWindow *window, std::vector<Element> *elements, std::vector<Placement> *placements)
 {
     elements->clear();
+    placements->clear();
     if (!m_used.load(std::memory_order_relaxed))
         return false;
 
@@ -70,6 +65,7 @@ bool qtmir::ClientBufferPassthrough::take(QWindow *window, std::vector<Element> 
         return false;
     bool const shownBefore = it->shownBefore;
     elements->swap(it->elements);
+    placements->swap(it->placements);
     it->shownBefore = !elements->empty();
     return shownBefore || !elements->empty();
 }
@@ -91,6 +87,42 @@ bool qtmir::ClientBufferPassthrough::canPlace(QWindow *window)
     QMutexLocker lock(&m_mutex);
     auto const it = m_offers.constFind(window);
     return it != m_offers.constEnd() && it->canPlace;
+}
+
+bool qtmir::passBelow(mg::ClientBufferPassthroughSink *sink,
+                      std::vector<ClientBufferPassthrough::Element> const &elements,
+                      std::vector<ClientBufferPassthrough::Placement> const &placements)
+{
+    if (!sink)
+        return false;
+
+    bool plain = true;
+    for (auto const &placement : placements)
+        plain = plain && placement.plain();
+    if (plain) {
+        // What every sink was given before there were placements
+        return sink->pass_below(elements);
+    }
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+    if (placements.size() == elements.size() && sink->can_place()) {
+        std::vector<mg::ClientBufferPassthroughSink::Placement> sinkPlacements;
+        sinkPlacements.reserve(placements.size());
+        for (auto const &placement : placements) {
+            mg::ClientBufferPassthroughSink::Placement p;
+            if (!placement.source.isEmpty()) {
+                auto const &source = placement.source;
+                p.source = mir::geometry::RectangleD{{source.x(), source.y()}, {source.width(), source.height()}};
+            }
+            p.mirrored = placement.mirrored;
+            p.rotation = placement.rotation;
+            sinkPlacements.push_back(p);
+        }
+        return sink->place_below(elements, sinkPlacements);
+    }
+#endif
+    // Nothing of this frame's can be shown there: not the ones before either
+    sink->pass_below({});
+    return false;
 }
 
 namespace
