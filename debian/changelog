@@ -29,6 +29,24 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro10) unstable; 
       and part way through a rotation, the place is black, as it was.
     - A hole under an item that is fading takes that item's share away from
       the scene below it (Qt 5), instead of not being there.
+    - Where a protected buffer's hole is for the sink, and whether it is a
+      hole or black, is found out in every frame that is rendered, on the
+      render thread, from the scene graph's transforms: the buffer follows
+      its hole also when only an ancestor moves, is scaled or turned (a
+      window dragged, the application switcher, the shell turning) under
+      a paused video and between a video's frames, and when the sink
+      changes. It was found out when the client posted a buffer or the
+      item itself changed, and stayed as it was until then. Both modes.
+    - A hole is one hole for the sink however often it is rendered before
+      the window's swap: by the window's renderer and by that of an effect
+      source it is in (Lomiri's background blur while the indicators or
+      the drawer are open), or twice for a grab. The sink was given the
+      same buffer twice, and one that shows a single buffer (KMS) then
+      showed none: the video went black for those frames.
+    - In a layer that is drawn in its place (layer.enabled, the hidden
+      source of an effect) the place is black and the buffer is not handed
+      on: transparent pixels in a layer's texture are no hole in the
+      window's frame.
   * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
     it draws for protected buffers and for external-only dma-bufs (rendered;
     needs a display, such as xvfb-run with Mesa's software renderer).

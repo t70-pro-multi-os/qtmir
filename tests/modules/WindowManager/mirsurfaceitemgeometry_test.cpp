@@ -358,4 +358,44 @@ TEST(MirSurfaceItemPassThrough, EdgesGoToWholePixelsTogether)
                                                             &where));
     EXPECT_EQ(QRect(10, 0, 101, 50), where.position);
 }
+
+// What each kind of sink is asked (passThroughPlacement()): the scene graph
+// asks in every frame, with the item's place in that frame
+
+TEST(MirSurfaceItemPassThrough, ASinkThatOnlyShowsWholeBuffersGetsTheWholeBoxOrNothing)
+{
+    // The client shows 1920x1080 of its 1920x1088 buffer; the item all of that
+    const MirSurfaceItem::TexturePlacement placement{QRectF(0, 0, 400, 300), QRectF(0, 0, 1, 1080.0 / 1088.0)};
+    const QRectF all(0, 0, 1, 1);
+    MirSurfaceItem::PassThroughPlacement where;
+    // Upright, partly outside the window: not cut, nothing said of the source
+    ASSERT_TRUE(MirSurfaceItem::passThroughPlacement(placement, all, QSize(1920, 1088),
+                                                     QTransform::fromTranslate(-100, 50), QSize(1000, 1000),
+                                                     false, &where));
+    EXPECT_EQ(QRect(-100, 50, 400, 300), where.position);
+    EXPECT_TRUE(where.plain());
+    // Turned, or showing a part of the client's picture: not for that sink
+    EXPECT_FALSE(MirSurfaceItem::passThroughPlacement(placement, all, QSize(1920, 1088),
+                                                      turned(90, 500, 50), QSize(1000, 1000), false, &where));
+    EXPECT_FALSE(MirSurfaceItem::passThroughPlacement(placement, QRectF(0, 0, 0.5, 1), QSize(1920, 1088),
+                                                      QTransform::fromTranslate(100, 50), QSize(1000, 1000),
+                                                      false, &where));
+}
+
+TEST(MirSurfaceItemPassThrough, ASinkThatPlacesGetsTheSameItemCutAndTurned)
+{
+    const MirSurfaceItem::TexturePlacement placement{QRectF(0, 0, 400, 300), QRectF(0, 0, 1, 1080.0 / 1088.0)};
+    const QRectF all(0, 0, 1, 1);
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::passThroughPlacement(placement, all, QSize(1920, 1088),
+                                                     QTransform::fromTranslate(-100, 50), QSize(1000, 1000),
+                                                     true, &where));
+    EXPECT_EQ(QRect(0, 50, 300, 300), where.position);
+    expectRect(where.source, 480, 0, 1440, 1080);
+    EXPECT_EQ(0, where.rotation);
+    ASSERT_TRUE(MirSurfaceItem::passThroughPlacement(placement, all, QSize(1920, 1088),
+                                                     turned(90, 500, 50), QSize(1000, 1000), true, &where));
+    EXPECT_EQ(QRect(200, 50, 300, 400), where.position);
+    EXPECT_EQ(90, where.rotation);
+}
 #endif

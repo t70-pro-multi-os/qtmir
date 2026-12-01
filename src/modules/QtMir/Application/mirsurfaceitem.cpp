@@ -28,6 +28,7 @@
 // Qt
 #include <QDebug>
 #include <QGuiApplication>
+#include <QMatrix4x4>
 #include <QMutexLocker>
 #include <QQmlEngine>
 #include <QQuickWindow>
@@ -54,6 +55,7 @@
 #include <QSGFlatColorMaterial>
 #include <QSGGeometry>
 #include <QSGGeometryNode>
+#include <QSGNode>
 #include <QVector4D>
 
 #include "clientbufferpassthrough.h"
@@ -281,7 +283,13 @@ private:
  *
  * Or, when the buffer cannot be handed on as it is placed (part way through
  * a rotation; cropped or turned, with a sink that shows whole upright
- * buffers only): black. */
+ * buffers only; in a layer, whose texture the window's frame gets instead of
+ * the hole): black.
+ *
+ * Which of the two, and where the sink shows the buffer, is decided for each
+ * frame as the scene is in that frame (PassthroughHoleNode::preprocess()):
+ * the item is not updated when only an ancestor moves, is scaled or turned,
+ * or when the sink changes. */
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 class ProtectedContentMaterial;
 
@@ -417,50 +425,101 @@ public:
     {
         setGeometry(&m_geometry);
         setMaterial(&m_material);
-        // preprocess() runs each frame the node is rendered (not when hidden)
+        // preprocess() runs each time a renderer is about to draw the node
+        // (not when hidden): each frame, before anything of it is drawn
         setFlag(QSGNode::UsePreprocess);
     }
 
-    // placement: where the sink shows the buffer; none: black, not shown
-    void set(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer,
-             QRectF const &rect, ClientBufferPassthrough::Placement const *placement)
+    ~PassthroughHoleNode() override
     {
+        if (m_window)
+            ClientBufferPassthrough::instance().withdraw(m_window, this);
+    }
+
+    // From the item (updatePaintNode()): the buffer and what the item shows
+    // of it, in the item's own coordinates, as
+    // MirSurfaceItem::passThroughPlacement() takes them; the window's device
+    // pixel ratio and its size in pixels.
+    void set(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer,
+             MirSurfaceItem::TexturePlacement const &placement, QRectF const &shown,
+             qreal devicePixelRatio, QSize const &windowPixels)
+    {
+        if (m_window && m_window != window)
+            ClientBufferPassthrough::instance().withdraw(m_window, this);
         m_window = window;
         m_buffer = buffer;
-        if (placement)
-            m_placement = *placement;
-        bool const hole = placement != nullptr;
+        m_shown = shown;
+        m_devicePixelRatio = devicePixelRatio;
+        m_windowPixels = windowPixels;
+        if (placement.targetRect != m_placement.targetRect) {
+            QSGGeometry::updateRectGeometry(&m_geometry, placement.targetRect);
+            markDirty(QSGNode::DirtyGeometry);
+        }
+        m_placement = placement;
+    }
+
+    // Render thread, in each frame the node is drawn in, before it is drawn
+    void preprocess() override
+    {
+        if (!m_window)
+            return;
+        ClientBufferPassthrough::Placement where;
+        bool const hole = m_buffer && placeInWindow(&where);
         if (hole != m_hole) {
             m_hole = hole;
             m_material.setHole(hole);
             markDirty(QSGNode::DirtyMaterial);
         }
-        if (rect != m_rect) {
-            m_rect = rect;
-            QSGGeometry::updateRectGeometry(&m_geometry, rect);
-            markDirty(QSGNode::DirtyGeometry);
-        }
-    }
-
-    void preprocess() override
-    {
-        if (!m_window || !m_buffer)
-            return;
-        if (m_hole) {
-            ClientBufferPassthrough::instance().offer(m_window, m_buffer, m_placement);
+        if (hole) {
+            ClientBufferPassthrough::instance().offer(m_window, this, m_buffer, where);
         } else {
+            // Black now: not what an earlier rendering of this frame offered
+            ClientBufferPassthrough::instance().withdraw(m_window, this);
             // Not shown, but its client must not wait for a frame callback forever
             passThroughConsumed(m_buffer);
         }
     }
 
 private:
+    // Whether the sink can show the buffer where the node is in the window's
+    // frame, as the scene is now, and where that is.
+    bool placeInWindow(ClientBufferPassthrough::Placement *where) const
+    {
+        if (!canPassThrough(m_buffer))
+            return false;
+
+        // The item's place in the window: the transform nodes above, up to
+        // the window's root, as the scene graph has them for this frame
+        // (QQuickItem::itemTransform() is the GUI thread's, and the item is
+        // not asked when an ancestor moves).
+        QMatrix4x4 toWindow;
+        for (QSGNode const *node = parent(); node; node = node->parent()) {
+            // Not drawn into the window's frame itself, though a renderer
+            // draws it: the hidden source of an effect or a layer. The frame
+            // gets that texture, blended; transparent pixels in it make no
+            // hole in the frame.
+            if (node->isSubtreeBlocked())
+                return false;
+            if (node->type() == QSGNode::TransformNodeType)
+                toWindow = static_cast<QSGTransformNode const *>(node)->matrix() * toWindow;
+        }
+        QTransform itemToWindow = toWindow.toTransform();
+        itemToWindow *= QTransform::fromScale(m_devicePixelRatio, m_devicePixelRatio);
+
+        auto const size = m_buffer->size();
+        return MirSurfaceItem::passThroughPlacement(
+            m_placement, m_shown, QSize(size.width.as_int(), size.height.as_int()), itemToWindow,
+            m_windowPixels, ClientBufferPassthrough::instance().canPlace(m_window), where);
+    }
+
     QSGGeometry m_geometry;
     ProtectedContentMaterial m_material;
     QWindow *m_window{nullptr};
     std::shared_ptr<mir::graphics::Buffer> m_buffer;
-    QRectF m_rect;
-    ClientBufferPassthrough::Placement m_placement;
+    MirSurfaceItem::TexturePlacement m_placement;
+    QRectF m_shown;
+    qreal m_devicePixelRatio{1};
+    QSize m_windowPixels;
     bool m_hole{true};
 };
 #endif
@@ -711,8 +770,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         if (mirTexture && mirTexture->isProtected()) {
             // Protected video, never sampled: a hole the sink shows the
             // buffer in, or black where it cannot be shown as it is placed.
-            PassThroughPlacement where;
-            bool const passed = passThroughPlacement(p.texture, p.placement, p.shown, &where);
+            // Which, the node finds out in each frame, from where it is then.
             auto *hole = dynamic_cast<PassthroughHoleNode*>(child);
             if (hole) {
                 child = child->nextSibling();
@@ -720,7 +778,8 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                 hole = new PassthroughHoleNode;
                 replace(child, hole);
             }
-            hole->set(window(), mirTexture->buffer(), p.placement.targetRect, passed ? &where : nullptr);
+            qreal const dpr = window()->effectiveDevicePixelRatio();
+            hole->set(window(), mirTexture->buffer(), p.placement, p.shown, dpr, window()->size() * dpr);
             continue;
         }
 #endif
@@ -794,26 +853,18 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 }
 
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-bool MirSurfaceItem::passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                                          QRectF const &shown, PassThroughPlacement *out) const
+bool MirSurfaceItem::passThroughPlacement(const TexturePlacement &placement,
+                                          const QRectF &shown,
+                                          const QSize &bufferSize,
+                                          const QTransform &itemToWindow,
+                                          const QSize &windowSize,
+                                          bool sinkPlaces,
+                                          PassThroughPlacement *out)
 {
-    auto const mirTexture = dynamic_cast<MirBufferSGTexture*>(texture);
-    if (!mirTexture || !canPassThrough(mirTexture->buffer()) || !window())
+    if (!out)
         return false;
-
-    bool ok = false;
-    QTransform itemToWindow = itemTransform(nullptr, &ok);
-    if (!ok)
-        return false;
-    qreal const dpr = window()->effectiveDevicePixelRatio();
-    itemToWindow *= QTransform::fromScale(dpr, dpr);
-
-    auto const size = mirTexture->buffer()->size();
-    QSize const bufferSize(size.width.as_int(), size.height.as_int());
-
-    if (ClientBufferPassthrough::instance().canPlace(window())) {
-        return computePassThroughPlacement(placement, bufferSize, itemToWindow, window()->size() * dpr, out);
-    }
+    if (sinkPlaces)
+        return computePassThroughPlacement(placement, bufferSize, itemToWindow, windowSize, out);
 
     // A sink that only shows whole upright buffers (the host compositor,
     // nested): exactly what it was given before there were placements. The

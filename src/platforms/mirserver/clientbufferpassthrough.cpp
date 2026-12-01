@@ -37,7 +37,7 @@ qtmir::ClientBufferPassthrough &qtmir::ClientBufferPassthrough::instance()
 }
 
 void qtmir::ClientBufferPassthrough::offer(
-    QWindow *window, std::shared_ptr<mg::Buffer> const &buffer, Placement const &placement)
+    QWindow *window, void const *hole, std::shared_ptr<mg::Buffer> const &buffer, Placement const &placement)
 {
     auto const &position = placement.position;
     Element element{
@@ -46,9 +46,37 @@ void qtmir::ClientBufferPassthrough::offer(
 
     QMutexLocker lock(&m_mutex);
     auto &offers = m_offers[window];
+    m_used.store(true, std::memory_order_relaxed);
+    for (size_t i = 0; i < offers.holes.size(); ++i) {
+        if (offers.holes[i] == hole) {
+            // Rendered again before the swap: as it is now
+            offers.elements[i] = std::move(element);
+            offers.placements[i] = placement;
+            return;
+        }
+    }
+    offers.holes.push_back(hole);
     offers.elements.push_back(std::move(element));
     offers.placements.push_back(placement);
-    m_used.store(true, std::memory_order_relaxed);
+}
+
+void qtmir::ClientBufferPassthrough::withdraw(QWindow *window, void const *hole)
+{
+    if (!m_used.load(std::memory_order_relaxed))
+        return;
+
+    QMutexLocker lock(&m_mutex);
+    auto it = m_offers.find(window);
+    if (it == m_offers.end())
+        return;
+    for (size_t i = 0; i < it->holes.size(); ++i) {
+        if (it->holes[i] == hole) {
+            it->holes.erase(it->holes.begin() + i);
+            it->elements.erase(it->elements.begin() + i);
+            it->placements.erase(it->placements.begin() + i);
+            return;
+        }
+    }
 }
 
 bool qtmir::ClientBufferPassthrough::take(
@@ -66,6 +94,7 @@ bool qtmir::ClientBufferPassthrough::take(
     bool const shownBefore = it->shownBefore;
     elements->swap(it->elements);
     placements->swap(it->placements);
+    it->holes.clear();
     it->shownBefore = !elements->empty();
     return shownBefore || !elements->empty();
 }
