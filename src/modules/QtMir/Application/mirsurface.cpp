@@ -393,6 +393,31 @@ QSize sizeOf(mir::geometry::Rectangle const& rect)
 {
     return QSize{rect.size.width.as_int(), rect.size.height.as_int()};
 }
+
+#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+// The part of its buffer a renderable shows (Renderable::src_bounds(), buffer
+// pixels; a client's wp_viewport source rectangle), normalised to the buffer.
+// All of it for anything that is not a proper part of the buffer.
+QRectF sourceOf(mir::geometry::RectangleD const& bounds, mir::geometry::Size const& bufferSize)
+{
+    const QRectF whole(0, 0, 1, 1);
+    const qreal width = bufferSize.width.as_int();
+    const qreal height = bufferSize.height.as_int();
+    if (width <= 0 || height <= 0)
+        return whole;
+    const QRectF source(bounds.left().as_value() / width, bounds.top().as_value() / height,
+                        bounds.size.width.as_value() / width, bounds.size.height.as_value() / height);
+    const qreal slack = 1e-6;
+    if (!(source.width() > 0) || !(source.height() > 0)
+            || source.left() < -slack || source.top() < -slack
+            || source.right() > 1 + slack || source.bottom() > 1 + slack)
+        return whole;
+    if (qAbs(source.left()) <= slack && qAbs(source.top()) <= slack
+            && qAbs(source.width() - 1) <= slack && qAbs(source.height() - 1) <= slack)
+        return whole;
+    return source;
+}
+#endif
 }
 
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 20, 0)
@@ -541,7 +566,11 @@ bool MirSurface::updateTextureLocked(qintptr userId, OutputTextures &output)
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 20, 0)
             texture->setBuffer(renderables[i]->buffer());
 #else
-            texture->setBuffer(renderables[i]->buffer(), m_glProvider);
+            auto const buffer = renderables[i]->buffer();
+            texture->setBuffer(buffer, m_glProvider);
+            slot.source = buffer
+                ? sourceOf(renderables[i]->src_bounds(), buffer->size())
+                : QRectF(0, 0, 1, 1);
 #endif
             // Mir scales the buffer to this extent; use it, not the raw buffer size.
             texture->setTextureSize(sizeOf(renderables[i]->screen_position()));
