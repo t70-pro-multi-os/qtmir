@@ -29,6 +29,7 @@ class QSGTexture;
 #include <QQmlEngine>
 #include <QRectF>
 #include <QTimer>
+#include <QTransform>
 #include <QTouchEvent>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QEventPoint>
@@ -99,10 +100,24 @@ public:
 
     struct TexturePlacement { QRectF targetRect; QRectF subSourceRect; };
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
-    // Whether the texture is a client buffer for the host to show instead
-    // (clientbufferpassthrough.h), and where in window pixels.
+    using PassThroughPlacement = qtmir::ClientBufferPassthrough::Placement;
+    // Whether the texture is a client buffer for the sink to show instead
+    // (clientbufferpassthrough.h), and where: as this item is in its window,
+    // and as the window's sink can show it.
     bool passThroughPlacement(QSGTexture *texture, TexturePlacement const &placement,
-                              QRect *windowPixels) const;
+                              PassThroughPlacement *out) const;
+    // Where a buffer drawn at placement (targetRect in item coordinates, showing
+    // subSourceRect of its texture) is in the window, for a sink that shows the
+    // buffer itself. itemToWindow maps item coordinates to window pixels. False
+    // when the item is not upright or turned by quarter turns there (sheared,
+    // or part way through a rotation), or shows nothing. With a windowSize
+    // (pixels) the box is cut to the window, and the source with it; none
+    // (empty): left as it is.
+    static bool computePassThroughPlacement(const TexturePlacement &placement,
+                                            const QSize &bufferSize,
+                                            const QTransform &itemToWindow,
+                                            const QSize &windowSize,
+                                            PassThroughPlacement *out);
 #endif
     // Maps one renderable extent (surface units, relative to the surface top-left)
     // into item coordinates and crops it to itemRect. False when nothing is visible,

@@ -162,3 +162,200 @@ TEST(MirSurfaceItemGeometry, DegenerateInputsAreRejected)
                                                          MirSurfaceItem::PadOrCrop,
                                                          &placement));
 }
+
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH
+// Where a buffer the scene leaves a hole for (protected video) is in the window, for the
+// sink that shows it below the frame. The texture's own axes are the item's; the item is
+// upright, turned by quarter turns (the shell turned in the scene) or mirrored.
+
+namespace {
+
+const MirSurfaceItem::TexturePlacement wholeAt(const QRectF &target)
+{
+    return MirSurfaceItem::TexturePlacement{target, QRectF(0, 0, 1, 1)};
+}
+
+// The item's (0,0) at (x,y) in the window, turned clockwise by degrees around it
+QTransform turned(qreal degrees, qreal x, qreal y)
+{
+    QTransform t;
+    t.translate(x, y);
+    t.rotate(degrees);
+    return t;
+}
+
+} // namespace
+
+TEST(MirSurfaceItemPassThrough, UprightWholeBufferIsPlain)
+{
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                            QSize(1920, 1080),
+                                                            QTransform::fromTranslate(100, 50),
+                                                            QSize(),
+                                                            &where));
+    EXPECT_EQ(QRect(100, 50, 400, 300), where.position);
+    EXPECT_TRUE(where.source.isEmpty());
+    EXPECT_FALSE(where.mirrored);
+    EXPECT_EQ(0, where.rotation);
+    EXPECT_TRUE(where.plain());
+}
+
+TEST(MirSurfaceItemPassThrough, ScaledByTheSceneAndTheDevicePixelRatio)
+{
+    // Half size in the scene (a window in the spread), two pixels per unit
+    QTransform t = QTransform::fromScale(0.5, 0.5) * QTransform::fromTranslate(10, 20) * QTransform::fromScale(2, 2);
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                            QSize(1920, 1080), t, QSize(), &where));
+    EXPECT_EQ(QRect(20, 40, 400, 300), where.position);
+    EXPECT_TRUE(where.plain());
+}
+
+TEST(MirSurfaceItemPassThrough, QuarterTurns)
+{
+    // The item's rect is 400x300; its origin is put so that the box stays in sight
+    struct { qreal degrees; qreal x, y; QRect box; int rotation; } const cases[] = {
+        {0,   100, 50,  QRect(100, 50, 400, 300), 0},
+        // x runs down, y runs left: the box lies left of the origin
+        {90,  500, 50,  QRect(200, 50, 300, 400), 90},
+        {180, 500, 350, QRect(100, 50, 400, 300), 180},
+        // x runs up, y runs right: the box lies above the origin
+        {270, 100, 450, QRect(100, 50, 300, 400), 270},
+        {-90, 100, 450, QRect(100, 50, 300, 400), 270},
+    };
+    for (auto const &c : cases) {
+        MirSurfaceItem::PassThroughPlacement where;
+        ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                                QSize(1920, 1080),
+                                                                turned(c.degrees, c.x, c.y),
+                                                                QSize(),
+                                                                &where)) << c.degrees;
+        EXPECT_EQ(c.box, where.position) << c.degrees;
+        EXPECT_EQ(c.rotation, where.rotation) << c.degrees;
+        EXPECT_FALSE(where.mirrored) << c.degrees;
+        EXPECT_TRUE(where.source.isEmpty()) << c.degrees;
+        EXPECT_EQ(c.rotation == 0, where.plain()) << c.degrees;
+    }
+}
+
+TEST(MirSurfaceItemPassThrough, MirroredIsAFlipBeforeTheTurn)
+{
+    // Flipped left to right about the item's own left edge, then turned
+    struct { qreal degrees; int rotation; } const cases[] = {{0, 0}, {90, 90}, {180, 180}, {270, 270}};
+    for (auto const &c : cases) {
+        QTransform t = QTransform::fromScale(-1, 1) * turned(c.degrees, 1000, 1000);
+        MirSurfaceItem::PassThroughPlacement where;
+        ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                                QSize(1920, 1080), t, QSize(), &where)) << c.degrees;
+        EXPECT_TRUE(where.mirrored) << c.degrees;
+        EXPECT_EQ(c.rotation, where.rotation) << c.degrees;
+        EXPECT_FALSE(where.plain()) << c.degrees;
+    }
+}
+
+TEST(MirSurfaceItemPassThrough, PartWayThroughARotationIsRefused)
+{
+    MirSurfaceItem::PassThroughPlacement where;
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(1920, 1080), turned(30, 500, 500), QSize(), &where));
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(1920, 1080), turned(89, 500, 500), QSize(), &where));
+    // Sheared
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(1920, 1080), QTransform(1, 0, 0.3, 1, 0, 0),
+                                                             QSize(), &where));
+    // Flattened to nothing
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(1920, 1080), QTransform::fromScale(0, 1),
+                                                             QSize(), &where));
+}
+
+TEST(MirSurfaceItemPassThrough, CroppedTextureGivesItsPartOfTheBuffer)
+{
+    // The item shows the middle half of the texture's width (PadOrCrop, or a wp_viewport source)
+    MirSurfaceItem::TexturePlacement placement{QRectF(0, 0, 200, 300), QRectF(0.25, 0, 0.5, 1)};
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(placement, QSize(1920, 1080),
+                                                            QTransform(), QSize(), &where));
+    EXPECT_EQ(QRect(0, 0, 200, 300), where.position);
+    expectRect(where.source, 480, 0, 960, 1080);
+    EXPECT_FALSE(where.plain());
+}
+
+TEST(MirSurfaceItemPassThrough, DecoderPaddingRowsAreLeftOut)
+{
+    // 1920x1088 buffer of which the client shows 1920x1080 (wp_viewport source)
+    MirSurfaceItem::TexturePlacement placement{QRectF(0, 0, 1920, 1080), QRectF(0, 0, 1, 1080.0 / 1088.0)};
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(placement, QSize(1920, 1088),
+                                                            QTransform(), QSize(1920, 1200), &where));
+    EXPECT_EQ(QRect(0, 0, 1920, 1080), where.position);
+    expectRect(where.source, 0, 0, 1920, 1080);
+}
+
+TEST(MirSurfaceItemPassThrough, CutToTheWindowUpright)
+{
+    // 400x300 shown from a 800x600 buffer, a quarter of it off the left edge of the window
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                            QSize(800, 600),
+                                                            QTransform::fromTranslate(-100, 50),
+                                                            QSize(1000, 1000),
+                                                            &where));
+    EXPECT_EQ(QRect(0, 50, 300, 300), where.position);
+    expectRect(where.source, 200, 0, 600, 600);
+
+    // The same without a window to cut to: left as it is
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                            QSize(800, 600),
+                                                            QTransform::fromTranslate(-100, 50),
+                                                            QSize(),
+                                                            &where));
+    EXPECT_EQ(QRect(-100, 50, 400, 300), where.position);
+    EXPECT_TRUE(where.plain());
+}
+
+TEST(MirSurfaceItemPassThrough, CutToTheWindowTurned)
+{
+    // Turned a quarter clockwise: the texture's x runs down the window. The box is
+    // x 200..500, y 900..1300 in a window 1000 high, so the last 300 of the 400 along
+    // the texture's x (three quarters of the buffer's width) are below the window.
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                            QSize(800, 600),
+                                                            turned(90, 500, 900),
+                                                            QSize(1000, 1000),
+                                                            &where));
+    EXPECT_EQ(QRect(200, 900, 300, 100), where.position);
+    EXPECT_EQ(90, where.rotation);
+    expectRect(where.source, 0, 0, 200, 600);
+}
+
+TEST(MirSurfaceItemPassThrough, NothingInTheWindow)
+{
+    MirSurfaceItem::PassThroughPlacement where;
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(800, 600),
+                                                             QTransform::fromTranslate(2000, 0),
+                                                             QSize(1000, 1000),
+                                                             &where));
+    // No buffer, no rect
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 400, 300)),
+                                                             QSize(), QTransform(), QSize(), &where));
+    EXPECT_FALSE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF()),
+                                                             QSize(800, 600), QTransform(), QSize(), &where));
+}
+
+TEST(MirSurfaceItemPassThrough, EdgesGoToWholePixelsTogether)
+{
+    // 10.4 .. 110.6 is 100.2 wide: the edges round to 10 and 111, as the hole's do
+    MirSurfaceItem::PassThroughPlacement where;
+    ASSERT_TRUE(MirSurfaceItem::computePassThroughPlacement(wholeAt(QRectF(0, 0, 100.2, 50)),
+                                                            QSize(800, 600),
+                                                            QTransform::fromTranslate(10.4, 0),
+                                                            QSize(),
+                                                            &where));
+    EXPECT_EQ(QRect(10, 0, 101, 50), where.position);
+}
+#endif

@@ -70,6 +70,10 @@ public:
     // patch 4011). Mir draws no RGBA copy of these, so bind()/textureId()
     // are not for a sampler2D.
     bool externalImageOnly() const;
+    // Protected client content (a secure video decoder's output): never
+    // sampled, and there may be no GL texture for it at all. hasBuffer() is
+    // true all the same; bind() and textureId() are not to be used.
+    bool isProtected() const;
     // Binds it to GL_TEXTURE_EXTERNAL_OES on the active unit, in place of bind()
     void bindExternal();
     GLuint externalTextureId() const;
@@ -97,6 +101,7 @@ private:
     mir::graphics::gl::ExternalImageTexture *m_externalImage{nullptr};
     bool m_externalImageOnly{false};
     bool m_externalImageHasAlpha{false};
+    bool m_protected{false};
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     std::unique_ptr<QRhiTexture> m_rhiTexture;
 #endif

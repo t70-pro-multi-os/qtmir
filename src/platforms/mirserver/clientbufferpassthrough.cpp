@@ -37,23 +37,41 @@ qtmir::ClientBufferPassthrough &qtmir::ClientBufferPassthrough::instance()
 }
 
 void qtmir::ClientBufferPassthrough::offer(
-    QWindow *window, std::shared_ptr<mg::Buffer> const &buffer, QRect const &position)
+    QWindow *window, std::shared_ptr<mg::Buffer> const &buffer, Placement const &placement)
 {
-    QMutexLocker lock(&m_mutex);
-    m_offers[window].push_back(Element{
+    auto const &position = placement.position;
+    Element element{
         buffer,
-        mir::geometry::Rectangle{{position.x(), position.y()}, {position.width(), position.height()}}});
+        mir::geometry::Rectangle{{position.x(), position.y()}, {position.width(), position.height()}}};
+#if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
+    if (!placement.source.isEmpty()) {
+        auto const &source = placement.source;
+        element.source = mir::geometry::RectangleD{
+            {source.x(), source.y()}, {source.width(), source.height()}};
+    }
+    element.mirrored = placement.mirrored;
+    element.rotation = placement.rotation;
+#endif
+
+    QMutexLocker lock(&m_mutex);
+    m_offers[window].elements.push_back(std::move(element));
+    m_used.store(true, std::memory_order_relaxed);
 }
 
-std::vector<qtmir::ClientBufferPassthrough::Element> qtmir::ClientBufferPassthrough::take(QWindow *window)
+bool qtmir::ClientBufferPassthrough::take(QWindow *window, std::vector<Element> *elements)
 {
+    elements->clear();
+    if (!m_used.load(std::memory_order_relaxed))
+        return false;
+
     QMutexLocker lock(&m_mutex);
     auto it = m_offers.find(window);
     if (it == m_offers.end())
-        return {};
-    std::vector<Element> elements;
-    elements.swap(*it);
-    return elements;
+        return false;
+    bool const shownBefore = it->shownBefore;
+    elements->swap(it->elements);
+    it->shownBefore = !elements->empty();
+    return shownBefore || !elements->empty();
 }
 
 void qtmir::ClientBufferPassthrough::forget(QWindow *window)
@@ -62,13 +80,46 @@ void qtmir::ClientBufferPassthrough::forget(QWindow *window)
     m_offers.remove(window);
 }
 
+void qtmir::ClientBufferPassthrough::setCanPlace(QWindow *window, bool canPlace)
+{
+    QMutexLocker lock(&m_mutex);
+    m_offers[window].canPlace = canPlace;
+}
+
+bool qtmir::ClientBufferPassthrough::canPlace(QWindow *window)
+{
+    QMutexLocker lock(&m_mutex);
+    auto const it = m_offers.constFind(window);
+    return it != m_offers.constEnd() && it->canPlace;
+}
+
+namespace
+{
+mg::ClientBufferPassthrough *passthroughOf(std::shared_ptr<mg::Buffer> const &buffer)
+{
+    return buffer ? dynamic_cast<mg::ClientBufferPassthrough*>(buffer->native_buffer_base()) : nullptr;
+}
+}
+
+bool qtmir::isProtected(std::shared_ptr<mg::Buffer> const &buffer)
+{
+    auto const passthrough = passthroughOf(buffer);
+    return passthrough && passthrough->is_protected();
+}
+
 bool qtmir::canPassThrough(std::shared_ptr<mg::Buffer> const &buffer)
 {
-    if (!buffer || !ClientBufferPassthrough::enabled())
-        return false;
-    auto const passthrough = dynamic_cast<mg::ClientBufferPassthrough*>(buffer->native_buffer_base());
-    /* Only what the shell cannot draw: protected content. */
+    /* Mir decides per buffer whether it can be handed on (nested: only with
+     * client_buffer_passthrough_enabled()). Only what the shell cannot draw:
+     * protected content. */
+    auto const passthrough = passthroughOf(buffer);
     return passthrough && passthrough->can_pass_through() && passthrough->is_protected();
+}
+
+void qtmir::passThroughConsumed(std::shared_ptr<mg::Buffer> const &buffer)
+{
+    if (auto const passthrough = passthroughOf(buffer))
+        passthrough->consumed();
 }
 
 #endif // QTMIR_CLIENT_BUFFER_PASSTHROUGH
