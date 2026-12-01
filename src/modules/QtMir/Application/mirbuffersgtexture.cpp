@@ -287,6 +287,11 @@ bool MirBufferSGTexture::hasExternalImage() const
     return false;
 }
 
+bool MirBufferSGTexture::externalImageOnly() const
+{
+    return false;
+}
+
 void MirBufferSGTexture::bindExternal()
 {
 }
@@ -365,6 +370,9 @@ void MirBufferSGTexture::bind()
 #else
 #define QTMIR_MIR_EXTERNAL_IMAGES 0
 #endif
+#if QTMIR_MIR_EXTERNAL_IMAGES
+#include <mir/graphics/dmabuf_buffer.h>
+#endif
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <rhi/qrhi.h>
@@ -384,6 +392,8 @@ MirBufferSGTexture::~MirBufferSGTexture() = default;
 void MirBufferSGTexture::freeBuffer()
 {
     m_externalImage = nullptr;
+    m_externalImageOnly = false;
+    m_externalImageHasAlpha = false;
     m_mirBuffer.reset();
     m_mirTexture.reset();
 }
@@ -393,13 +403,23 @@ void MirBufferSGTexture::setBuffer(
     mir::graphics::GLRenderingProvider& glProvider)
 {
     m_mirBuffer = buffer;
+    m_externalImage = nullptr;
+    m_externalImageOnly = false;
+    m_externalImageHasAlpha = false;
     m_mirTexture = glProvider.as_texture(buffer);
 #if QTMIR_MIR_EXTERNAL_IMAGES
     m_externalImage = dynamic_cast<mir::graphics::gl::ExternalImageTexture*>(m_mirTexture.get());
     if (m_externalImage && !m_externalImage->has_external_image())
         m_externalImage = nullptr;
-#else
-    m_externalImage = nullptr;
+    if (m_externalImage && buffer) {
+        if (auto const dmabuf = dynamic_cast<mir::graphics::DMABufBuffer*>(buffer->native_buffer_base())) {
+            // No RGBA copy of these. Their format says whether there is
+            // alpha; Mir does not know the YUV ones, which have none.
+            m_externalImageOnly = true;
+            auto const info = dmabuf->format().info();
+            m_externalImageHasAlpha = info && info->has_alpha();
+        }
+    }
 #endif
 }
 
@@ -411,6 +431,11 @@ bool MirBufferSGTexture::hasBuffer() const
 bool MirBufferSGTexture::hasExternalImage() const
 {
     return m_externalImage != nullptr;
+}
+
+bool MirBufferSGTexture::externalImageOnly() const
+{
+    return m_externalImageOnly;
 }
 
 void MirBufferSGTexture::bindExternal()
@@ -488,6 +513,9 @@ void MirBufferSGTexture::setTextureSize(const QSize& size)
 
 bool MirBufferSGTexture::hasAlphaChannel() const
 {
+    if (m_externalImageOnly)
+        return m_externalImageHasAlpha;
+
     /* Mir will probably move towards DRMFormat as the
      * common format information; it already covers many more
      * formats than MirPixelFormat, and has more information
