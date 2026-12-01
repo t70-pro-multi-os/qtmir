@@ -20,7 +20,8 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; u
     - The hole follows the item when the shell is turned by quarter turns
       or mirrored, shows a part of the buffer (source rectangle, cropped by
       the item), and is cut to the window, for a sink that can place
-      buffers so (mir2 patch 4012, ClientBufferPassthroughSink::can_place()).
+      buffers so (mir2 patch 4012: ClientBufferPassthroughSink::can_place()
+      and place_below(); Element and pass_below() are as they were).
       A sink that cannot (lomiri-system-compositor) is given what it was
       given before, by the same rule and with the same numbers: the whole
       buffer for the item's box when the item shows all of the client's

@@ -26,8 +26,8 @@
 #define QTMIR_CLIENT_BUFFER_PASSTHROUGH 0
 #endif
 
-// Mir with ClientBufferPassthroughSink::Element's source, mirrored and
-// rotation, and the sink's can_place() (mir2 patch 4012).
+// Mir with ClientBufferPassthroughSink::Placement, and the sink's can_place()
+// and place_below() (mir2 patch 4012).
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH && defined(MIR_GRAPHICS_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT)
 #define QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT 1
 #else
@@ -93,9 +93,10 @@ public:
     /* Render thread, during the window's frame. */
     void offer(QWindow *window, std::shared_ptr<mir::graphics::Buffer> const &buffer, Placement const &placement);
     /* Render thread, just before the window's swap: this frame's, and forget
-     * them. False when the sink need not hear: none now, and none in the
-     * frame before (which it has to stop showing). */
-    bool take(QWindow *window, std::vector<Element> *elements);
+     * them; placements[i] goes with elements[i]. False when the sink need
+     * not hear: none now, and none in the frame before (which it has to stop
+     * showing). */
+    bool take(QWindow *window, std::vector<Element> *elements, std::vector<Placement> *placements);
     /* The window went away. */
     void forget(QWindow *window);
 
@@ -108,6 +109,7 @@ private:
     struct Offers
     {
         std::vector<Element> elements;
+        std::vector<Placement> placements;
         bool shownBefore{false};
         bool canPlace{false};
     };
@@ -117,6 +119,15 @@ private:
     // No window has offered anything yet: nothing to look up
     std::atomic<bool> m_used{false};
 };
+
+/* Gives a frame's buffers to the sink, placements[i] with elements[i]: all
+ * plain, through pass_below(), as ever; otherwise through place_below(), if
+ * the sink can_place() (mir2 patch 4012). False when they are not shown:
+ * the sink refused, or cannot place (it is then told to show none), or
+ * there is no sink. */
+bool passBelow(mir::graphics::ClientBufferPassthroughSink *sink,
+               std::vector<ClientBufferPassthrough::Element> const &elements,
+               std::vector<ClientBufferPassthrough::Placement> const &placements);
 
 /* Protected client content (a secure video decoder's output): the GPU may
  * not read it, so it is never sampled. */
