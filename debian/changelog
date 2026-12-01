@@ -1,4 +1,4 @@
-qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; urgency=medium
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro10) unstable; urgency=medium
 
   * Video with Mir on the display hardware (graphics mode K). Nested in
     lomiri-system-compositor (mode H) nothing is drawn or handed on
@@ -33,7 +33,23 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; u
     it draws for protected buffers and for external-only dma-bufs (rendered;
     needs a display, such as xvfb-run with Mesa's software renderer).
 
- -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 08:00:00 +0900
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 08:30:00 +0900
+
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro9) unstable; urgency=medium
+
+  * System compositor input: only devices that report pointer or touchpad
+    settings get them. Mir's window manager registers a virtual pointer
+    without settings; applying the mouse settings to it threw in Mir's main
+    loop and ended Lomiri as soon as it started in graphics mode K (session
+    and greeter). Found by booting the image in QEMU on a KMS display.
+  * System compositor services: touches and pointer events are user
+    activity. The event filter was behind the shell, which takes every touch
+    and pointer event, so com.lomiri.SystemCompositor.UserActivity signalled
+    key events only and repowerd turned the screen off after its timeout
+    while the screen was being touched. The filter is in front of the shell
+    now. Seen in QEMU: no Activity signal for taps and swipes, one per key.
+
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 06:55:00 +0900
 
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro8) unstable; urgency=medium
 

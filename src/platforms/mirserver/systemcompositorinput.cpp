@@ -76,15 +76,24 @@ void qtmir::SystemCompositorInput::changes_complete()
 {
 }
 
+// A device with the pointer capability need not have pointer settings: Mir's
+// own virtual pointer (miral's "basic-window-manager", there in every Mir 2.28
+// server) has none, and Device::apply_pointer_configuration throws for it
+// ("Cannot apply a pointer configuration"). The observer runs in Mir's main
+// loop, where that exception ends the server, so only devices that report
+// the settings get them, as in miral's InputDeviceConfig.
 void qtmir::SystemCompositorInput::configureMouse(mi::Device& device)
 {
-    device.apply_pointer_configuration(m_mousePointerConfig);
+    if (device.pointer_configuration().is_set())
+        device.apply_pointer_configuration(m_mousePointerConfig);
 }
 
 void qtmir::SystemCompositorInput::configureTouchpad(mi::Device& device)
 {
-    device.apply_pointer_configuration(m_touchpadPointerConfig);
-    device.apply_touchpad_configuration(m_touchpadConfig);
+    if (device.pointer_configuration().is_set())
+        device.apply_pointer_configuration(m_touchpadPointerConfig);
+    if (device.touchpad_configuration().is_set())
+        device.apply_touchpad_configuration(m_touchpadConfig);
 }
 
 void qtmir::SystemCompositorInput::updateMice()
