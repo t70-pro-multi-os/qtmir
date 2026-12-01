@@ -70,6 +70,10 @@ public:
     {
         QRectF extent;
         QSharedPointer<QSGTexture> texture;
+        // The part of the texture shown in extent, in the texture's normalised
+        // coordinates: all of it, unless the client set a wp_viewport source
+        // rectangle (a video decoder's buffer with padding rows, a cropped layer).
+        QRectF source{0, 0, 1, 1};
     };
     using SubSurfaceTextures = std::vector<SubSurfaceTexture>;
 

@@ -502,6 +502,7 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
 
     // One node per visible texture, index 0 included with no special case.
     struct Painted { QSGTexture *texture; TexturePlacement placement; };
+    const QRectF wholeTexture(0, 0, 1, 1);
     std::vector<Painted> painted;
     painted.reserve(subtextures.size());
 
@@ -517,6 +518,14 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
         if (!computeTexturePlacement(sub.extent, primaryExtent, primaryTextureSize,
                                      boundingRect(), m_fillMode, &placement)) {
             continue;
+        }
+        if (sub.source != wholeTexture) {
+            // The client shows a part of its buffer in the extent (wp_viewport)
+            const QRectF &part = placement.subSourceRect;
+            placement.subSourceRect = QRectF(sub.source.x() + part.x() * sub.source.width(),
+                                             sub.source.y() + part.y() * sub.source.height(),
+                                             part.width() * sub.source.width(),
+                                             part.height() * sub.source.height());
         }
         painted.push_back({sub.texture.data(), placement});
     }
