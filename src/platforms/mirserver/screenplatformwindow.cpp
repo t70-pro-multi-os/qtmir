@@ -155,17 +155,24 @@ void ScreenPlatformWindow::updateExpose()
     auto renderer = QSGRenderLoop::instance();
     if (isExposed()) {
         renderer->show(quickWindow);
-        if (keepGraphics) {
+        if (keepGraphics && m_shownBefore) {
             // Delivered now. An expose event left in the queue carries
             // "exposed" from the moment it was made: when the display goes
             // off again before the GUI thread reaches it (requests to turn
             // the display on and off can come in a burst), Qt would start
             // rendering to an output Mir has just switched off.
+            //
+            // Not the first time: the queued event then waits until the
+            // shell has loaded, and so does the first frame. Rendering at
+            // once would start before logind has made the session active,
+            // and every frame until then fails to set the mode ("Failed to
+            // set CRTC: Permission denied", for about a second under QEMU).
             QWindowSystemInterface::handleExposeEvent<QWindowSystemInterface::SynchronousDelivery>(
                 window(), QRegion(geometry()));
         } else {
             QWindowSystemInterface::handleExposeEvent(window(), geometry()); // else it won't redraw
         }
+        m_shownBefore = true;
         requestActivateWindow();
     } else if (keepGraphics) {
         // Mir drives the display hardware: the context stays valid while the
