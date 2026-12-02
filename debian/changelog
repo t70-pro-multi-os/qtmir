@@ -49,6 +49,10 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro12) unstable; 
     is switched on again stays the one protected video is blended with:
     the sink knows its format from the output's earlier sink (mir2 patch
     4015). The sink's can_place() is asked again for every new sink.
+  * Built against the Mir that places passed-through buffers (mir2 patch
+    4012) and keeps the output's content format (4015): libmirserver-dev of
+    its +t70pro12 or later. Without the placement the hole code would build
+    and show protected buffers only whole and upright.
   * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
     it draws for protected buffers and for external-only dma-bufs (rendered;
     needs a display, such as xvfb-run with Mesa's software renderer).
