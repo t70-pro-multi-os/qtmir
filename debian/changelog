@@ -1,4 +1,4 @@
-qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro11) unstable; urgency=medium
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro12) unstable; urgency=medium
 
   * Video with Mir on the display hardware (graphics mode K). Nested in
     lomiri-system-compositor (mode H) nothing is drawn or handed on
@@ -47,11 +47,35 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro11) unstable; 
       source of an effect) the place is black and the buffer is not handed
       on: transparent pixels in a layer's texture are no hole in the
       window's frame.
+  * The output surface that is kept for the sink Mir makes when a display
+    is switched on again (+t70pro11) stays the one protected video is
+    blended with: the sink knows its format from the output's earlier sink
+    (mir2 patch 4015). The sink's can_place() is asked again for every new
+    sink.
   * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
     it draws for protected buffers and for external-only dma-bufs (rendered;
     needs a display, such as xvfb-run with Mesa's software renderer).
 
- -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 09:05:00 +0900
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 20:00:00 +0900
+
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro11) unstable; urgency=medium
+
+  * With Mir on the display hardware, a display that is switched off no
+    longer costs the scene graph: the output surface and its GL context are
+    kept for the sink Mir makes when the display is switched on again, and
+    the shell's window keeps its context and nodes while hidden. The first
+    frame after a display-on is an ordinary one; before, the shell built
+    its whole scene again (4 to 4.7 s of black screen on the Mali-G57 with
+    panfrost).
+  * No pointer to a sink Mir has destroyed is kept while an output is off,
+    and nothing is shown without a sink.
+  * The window's expose is delivered at once, shown and hidden: a queued
+    "exposed" could arrive after the display was off again and start
+    rendering into it (the greeter died that way during a burst of display
+    on and off requests).
+  * A nested server (lomiri-system-compositor as the host) is not affected.
+
+ -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 10:30:00 +0900
 
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro10) unstable; urgency=medium
 

@@ -50,6 +50,10 @@ public:
     void makeCurrent();
     void doneCurrent();
 
+    // Drops the window's scene graph and Qt's GL context now, in the GL
+    // context that is still there (for a hidden window that kept them).
+    void releaseGraphics();
+
 public Q_SLOTS:
     void setActive(bool active);
 
@@ -62,6 +66,7 @@ private:
     bool m_exposed;
     bool m_primary;
     bool m_active;
+    bool m_shownBefore = false;
     qreal m_devicePixelRatio;
     WId m_winId;
     // What ClientBufferPassthrough was last told of the screen's sink; -1: nothing yet

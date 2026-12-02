@@ -511,19 +511,56 @@ void PlatformScreen::removeWindow(ScreenPlatformWindow *window)
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
 void PlatformScreen::setMirDisplaySink(mir::graphics::GLRenderingProvider &glProvider, mir::graphics::DisplaySink *sink, mir::graphics::DisplaySyncGroup *group)
 {
-    if (sink != m_lastDisplaySink) {
+    // A sink of a platform that drives a DRM device (gbm-kms, atomic-kms).
+    // Mir destroys such a sink when it turns the output off and makes a new
+    // one when it turns it on again (a power mode change is not a
+    // "compatible" configuration). The output surface made for the old sink
+    // is a GBM surface with an EGL context of its own and depends on neither
+    // sink: it serves the new one as long as the size is the same. Keeping
+    // it keeps the context Qt's scene graph lives in, so that a display that
+    // is switched on shows a frame at once, without the shell building its
+    // whole scene again (seconds on the tablet: about a thousand GPU jobs).
+    //
+    // A nested server's sink (Mir's wayland platform, lomiri-system-compositor
+    // as the host) is not like that: its output surface is the host's EGL
+    // window, and it is replaced with its sink, as before.
+    const bool onHardware = sink->acquire_compatible_allocator<mir::graphics::GBMDisplayAllocator>() != nullptr;
+    const auto area = sink->view_area().size;
+    const QSize size(area.width.as_int(), area.height.as_int());
+
+    const bool sameSink = sink == m_lastDisplaySink;
+    const bool keepSurface = m_outputSurface && (onHardware ? size == m_outputSurfaceSize : sameSink);
+    if (!keepSurface) {
+        if (m_outputSurface && m_sinkOnHardware) {
+            // The windows kept their scene graph in the context that goes
+            // away with the old surface: released now, while it is there.
+            for (ScreenPlatformWindow *window : m_screenWindows)
+                window->releaseGraphics();
+        }
         m_outputSurface = glProvider.surface_for_sink(*sink, MirGLConfig{});
-        m_lastDisplaySink = sink;
+        m_outputSurfaceSize = size;
         DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [new sink]";
+    } else if (!sameSink) {
+        DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [new sink, surface kept]";
     } else {
         DEBUG_MSG_SCREENS << "(outputSurface=" << m_outputSurface.get() << ", outputSink=" << sink <<  ", displayGroup=" << group << ") [cached sink]";
     }
+    m_lastDisplaySink = sink;
+    m_sinkOnHardware = onHardware;
     // This operation should only be performed while rendering is stopped
     m_displaySink = sink;
     m_displayGroup = group;
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
     m_passBelowCanPlace = -1;
 #endif
+}
+
+void PlatformScreen::forgetMirDisplaySink()
+{
+    // Not m_lastDisplaySink and the output surface: they say what the next
+    // sink is compared with.
+    m_displaySink = nullptr;
+    m_displayGroup = nullptr;
 }
 #else
 void PlatformScreen::setMirDisplayBuffer(mir::graphics::DisplayBuffer *buffer, mir::graphics::DisplaySyncGroup *group)
@@ -585,6 +622,11 @@ bool PlatformScreen::passBelowCanPlace()
 void PlatformScreen::swapBuffers()
 {
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+    // No sink: the output is off, or Mir is between two configurations. A
+    // frame that still arrives here (rendering is stopped first, but nothing
+    // may depend on that for memory Mir has freed) is not shown.
+    if (!m_displaySink || !m_displayGroup || !m_outputSurface)
+        return;
     m_displaySink->set_next_image(m_outputSurface->commit());
 #else
     m_renderTarget->swap_buffers();
@@ -607,6 +649,8 @@ void PlatformScreen::swapBuffers()
 void PlatformScreen::makeCurrent()
 {
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+    if (!m_outputSurface)
+        return;
     m_outputSurface->make_current();
 #else
     m_renderTarget->make_current();
@@ -616,6 +660,8 @@ void PlatformScreen::makeCurrent()
 void PlatformScreen::doneCurrent()
 {
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+    if (!m_outputSurface)
+        return;
     m_outputSurface->release_current();
 #else
     m_renderTarget->release_current();

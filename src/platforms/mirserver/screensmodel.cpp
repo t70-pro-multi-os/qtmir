@@ -198,6 +198,18 @@ void ScreensModel::updateInternal()
     }
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+    // The sinks from before may be gone: Mir makes them again for every
+    // configuration that is not "compatible" with the last, and makes none
+    // for an output that is off. A screen that is matched below gets its
+    // sink back; one that is not must not keep a pointer to freed memory.
+    // Only while rendering is stopped, as Mir changes its sinks only then
+    // (a refresh in between, for a hotplug, finds them as they were, and the
+    // render thread may be using them).
+    if (!wasCompositing) {
+        for (auto screen : m_screenList)
+            screen->forgetMirDisplaySink();
+    }
+
     // Match up the new Mir DisplaySinks with each Screen
     // Do this first so that the sinks are valid before we announce to Qt.
     display->for_each_display_sync_group([&](mg::DisplaySyncGroup &group) {
