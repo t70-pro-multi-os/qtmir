@@ -66,6 +66,7 @@ private:
     bool m_exposed;
     bool m_primary;
     bool m_active;
+    bool m_shownBefore = false;
     qreal m_devicePixelRatio;
     WId m_winId;
 };
