@@ -141,6 +141,8 @@ protected:
     bool keepsGraphicsWhenHidden() const { return m_sinkOnHardware; }
 #else
     void setMirDisplayBuffer(mir::graphics::DisplayBuffer *, mir::graphics::DisplaySyncGroup *);
+    // Mir 1: the render target is the display buffer's own, replaced with it.
+    bool keepsGraphicsWhenHidden() const { return false; }
 #endif
     void swapBuffers();
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
