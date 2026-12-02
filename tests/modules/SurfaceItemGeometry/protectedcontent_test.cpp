@@ -365,7 +365,7 @@ TEST_F(ProtectedContent, FadingTakesItsShareOfWhatLiesBelow)
     expectPixel(veiled, 120, 75, 0, 0, 191, 191);
     expectPixel(veiled, 120, 10, 128, 128, 255, 255);
 
-    // Fully opaque again: a hole as before
+    // Fully opaque: a clear hole
     turner->setOpacity(1);
     QImage const opaque = frame(nullptr);
     expectPixel(opaque, 120, 75, 0, 0, 0, 0);
@@ -468,7 +468,7 @@ TEST_F(ProtectedContent, ASourceRectangleDoesNotKeepItFromASinkThatOnlyShowsWhol
 {
     // The client shows 1920x1080 of its 1920x1088 buffer (wp_viewport). The
     // sink (lomiri-system-compositor, nested) has no word for that; it gets
-    // the whole buffer for the box, as it did before source rectangles were read
+    // the whole buffer for the box, as a sink without source rectangles does
     mirSurface.slots[0].source = QRectF(0, 0, 1, 1080.0 / 1088.0);
 
     std::vector<ClientBufferPassthrough::Element> elements;
@@ -502,7 +502,7 @@ TEST_F(ProtectedContent, ABoxBetweenPixelsIsRoundedForEachKindOfSink)
     item->setSize(QSizeF(160.4, 90));
     mirSurface.slots[0].extent = QRectF(0, 0, 160.4, 90);
 
-    // Whole buffers only: corner and size, each rounded, as it always was
+    // Whole buffers only: corner and size, each rounded, as without placements
     std::vector<ClientBufferPassthrough::Element> elements;
     frame(&elements);
     ASSERT_EQ(1u, elements.size());

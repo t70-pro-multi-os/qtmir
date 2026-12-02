@@ -2,56 +2,53 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro12) unstable; 
 
   * Video with Mir on the display hardware (graphics mode K). Nested in
     lomiri-system-compositor (mode H) nothing is drawn or handed on
-    differently, but for the first item:
+    differently, except where an item says "Both modes":
     - A client's wp_viewport source rectangle is honoured: only that part
-      of the buffer is drawn (a decoder's padding rows were drawn too, and
-      a cropped layer was squeezed into its place). Both modes;
-      QTMIR_VIEWPORT_SOURCE=0 in the environment brings the stretched whole
-      buffer back.
+      of the buffer is drawn, so a decoder's padding rows stay out of the
+      picture and a cropped layer keeps its proportions. Both modes;
+      QTMIR_VIEWPORT_SOURCE=0 in the environment draws the whole buffer
+      stretched over the item.
     - YUV dma-bufs in a format the driver imports as external-only (NV12,
       MediaTek's 16x32 tiles) are drawn by the samplerExternalOES node
-      libhybris' YUV buffers already use (needs mir2 patch 4011), opaque.
+      libhybris' YUV buffers use (needs mir2 patch 4011), opaque.
     - Protected client buffers (a secure decoder's output, Widevine L1) get
       their transparent hole, and go to the screen's sink, whenever Mir
       says the buffer can be passed on, not only with
       lomiri-system-compositor's overlay switch: on KMS the sink is a plane
       below the shell's. They are never sampled, and need no texture from
-      Mir.
+      Mir. Both modes.
     - The hole follows the item when the shell is turned by quarter turns
       or mirrored, shows a part of the buffer (source rectangle, cropped by
       the item), and is cut to the window, for a sink that can place
       buffers so (mir2 patch 4012: ClientBufferPassthroughSink::can_place()
-      and place_below(); Element and pass_below() are as they were).
-      A sink that cannot (lomiri-system-compositor) is given what it was
-      given before, by the same rule and with the same numbers: the whole
-      buffer for the item's box when the item shows all of the client's
-      picture upright, whatever source rectangle the client set; otherwise,
-      and part way through a rotation, the place is black, as it was.
+      and place_below(); Element and pass_below() keep their meaning). A
+      sink that cannot (lomiri-system-compositor) is given what a sink is
+      given without placements: the whole buffer for the item's box when
+      the item shows all of the client's picture upright, whatever source
+      rectangle the client set; otherwise, and part way through a rotation,
+      the place is black.
     - A hole under an item that is fading takes that item's share away from
-      the scene below it (Qt 5), instead of not being there.
+      the scene below it (Qt 5).
     - Where a protected buffer's hole is for the sink, and whether it is a
-      hole or black, is found out in every frame that is rendered, on the
-      render thread, from the scene graph's transforms: the buffer follows
-      its hole also when only an ancestor moves, is scaled or turned (a
-      window dragged, the application switcher, the shell turning) under
-      a paused video and between a video's frames, and when the sink
-      changes. It was found out when the client posted a buffer or the
-      item itself changed, and stayed as it was until then. Both modes.
+      hole or black, is found out in every rendered frame, on the render
+      thread, from the scene graph's transforms: the buffer follows its
+      hole also when only an ancestor moves, is scaled or turned (a window
+      dragged, the application switcher, the shell turning), under a paused
+      video and between a video's frames, and when the sink changes. Both
+      modes.
     - A hole is one hole for the sink however often it is rendered before
       the window's swap: by the window's renderer and by that of an effect
       source it is in (Lomiri's background blur while the indicators or
-      the drawer are open), or twice for a grab. The sink was given the
-      same buffer twice, and one that shows a single buffer (KMS) then
-      showed none: the video went black for those frames.
+      the drawer are open), or twice for a grab. A sink that shows a single
+      buffer (KMS) shows none when it is given the same buffer twice.
     - In a layer that is drawn in its place (layer.enabled, the hidden
       source of an effect) the place is black and the buffer is not handed
       on: transparent pixels in a layer's texture are no hole in the
       window's frame.
   * The output surface that is kept for the sink Mir makes when a display
-    is switched on again (+t70pro11) stays the one protected video is
-    blended with: the sink knows its format from the output's earlier sink
-    (mir2 patch 4015). The sink's can_place() is asked again for every new
-    sink.
+    is switched on again stays the one protected video is blended with:
+    the sink knows its format from the output's earlier sink (mir2 patch
+    4015). The sink's can_place() is asked again for every new sink.
   * Tests: MirSurfaceItem's placement arithmetic also with Mir 2, and what
     it draws for protected buffers and for external-only dma-bufs (rendered;
     needs a display, such as xvfb-run with Mesa's software renderer).
@@ -60,19 +57,17 @@ qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro12) unstable; 
 
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro11) unstable; urgency=medium
 
-  * With Mir on the display hardware, a display that is switched off no
-    longer costs the scene graph: the output surface and its GL context are
+  * With Mir on the display hardware, a display that is switched off does
+    not cost the scene graph: the output surface and its GL context are
     kept for the sink Mir makes when the display is switched on again, and
     the shell's window keeps its context and nodes while hidden. The first
-    frame after a display-on is an ordinary one; before, the shell built
-    its whole scene again (4 to 4.7 s of black screen on the Mali-G57 with
-    panfrost).
+    frame after a display-on is an ordinary one; without that, the shell
+    builds its whole scene again before the first frame.
   * No pointer to a sink Mir has destroyed is kept while an output is off,
     and nothing is shown without a sink.
   * The window's expose is delivered at once, shown and hidden: a queued
-    "exposed" could arrive after the display was off again and start
-    rendering into it (the greeter died that way during a burst of display
-    on and off requests).
+    "exposed" can arrive after the display is off again and start
+    rendering into it.
   * A nested server (lomiri-system-compositor as the host) is not affected.
 
  -- lexia lim <limlexia@gmail.com>  Wed, 02 Dec 2026 10:30:00 +0900

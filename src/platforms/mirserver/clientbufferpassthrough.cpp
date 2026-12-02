@@ -129,7 +129,7 @@ bool qtmir::passBelow(mg::ClientBufferPassthroughSink *sink,
     for (auto const &placement : placements)
         plain = plain && placement.plain();
     if (plain) {
-        // What every sink was given before there were placements
+        // What a sink is given without placements
         return sink->pass_below(elements);
     }
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH_PLACEMENT
