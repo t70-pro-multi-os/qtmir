@@ -1,6 +1,6 @@
 # MirSurfaceItem's placement arithmetic (static functions): no Mir test
 # framework needed, so it also builds with Mir 2, where the rest of
-# WindowManager's tests do not yet. With Mir 1 it is part of
+# WindowManager's tests do not build. With Mir 1 it is part of
 # windowmanager_test.
 add_executable(surfaceitemgeometry_test
     ../WindowManager/mirsurfaceitemgeometry_test.cpp

@@ -867,13 +867,13 @@ bool MirSurfaceItem::passThroughPlacement(const TexturePlacement &placement,
         return computePassThroughPlacement(placement, bufferSize, itemToWindow, windowSize, out);
 
     // A sink that only shows whole upright buffers (the host compositor,
-    // nested): exactly what it was given before there were placements. The
+    // nested): exactly what a sink is given without placements. The
     // buffer goes there when the item shows all of what the client shows,
     // upright, and the sink scales the whole buffer into that box, also
     // when it is partly outside the window. A source rectangle of the
     // client's is not said (the sink has no word for it) and does not keep
-    // the buffer from being handed on; the box is rounded as it always was
-    // (corner and size, not the two corners).
+    // the buffer from being handed on; the box is rounded by corner and
+    // size, not by its two corners, as pass_below() without placements has it.
     PassThroughPlacement whole;
     if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown}, bufferSize, itemToWindow,
                                      QSize(), &whole)

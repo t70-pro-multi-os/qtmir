@@ -518,12 +518,12 @@ void PlatformScreen::setMirDisplaySink(mir::graphics::GLRenderingProvider &glPro
     // is a GBM surface with an EGL context of its own and depends on neither
     // sink: it serves the new one as long as the size is the same. Keeping
     // it keeps the context Qt's scene graph lives in, so that a display that
-    // is switched on shows a frame at once, without the shell building its
-    // whole scene again (seconds on the tablet: about a thousand GPU jobs).
+    // is switched on shows a frame at once; without it the shell builds its
+    // whole scene again, a GPU job for each node, before the first frame.
     //
     // A nested server's sink (Mir's wayland platform, lomiri-system-compositor
     // as the host) is not like that: its output surface is the host's EGL
-    // window, and it is replaced with its sink, as before.
+    // window, and it is replaced with its sink.
     const bool onHardware = sink->acquire_compatible_allocator<mir::graphics::GBMDisplayAllocator>() != nullptr;
     const auto area = sink->view_area().size;
     const QSize size(area.width.as_int(), area.height.as_int());

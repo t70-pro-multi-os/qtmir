@@ -165,8 +165,8 @@ void ScreenPlatformWindow::updateExpose()
             // Not the first time: the queued event then waits until the
             // shell has loaded, and so does the first frame. Rendering at
             // once would start before logind has made the session active,
-            // and every frame until then fails to set the mode ("Failed to
-            // set CRTC: Permission denied", for about a second under QEMU).
+            // and until it is active every frame fails to set the mode
+            // (EACCES from drmModeSetCrtc).
             QWindowSystemInterface::handleExposeEvent<QWindowSystemInterface::SynchronousDelivery>(
                 window(), QRegion(geometry()));
         } else {
@@ -277,7 +277,7 @@ void ScreenPlatformWindow::swapBuffers()
             passthrough.setCanPlace(window(), canPlace);
         }
         // The buffers this frame's holes are for, shown by the sink below it.
-        // Nested with Mir's switch on, the host hears every frame, as before;
+        // Nested with Mir's switch on, the host hears every frame;
         // otherwise only frames with holes, and the first one without.
         std::vector<mir::graphics::ClientBufferPassthroughSink::Element> elements;
         std::vector<qtmir::ClientBufferPassthrough::Placement> placements;
