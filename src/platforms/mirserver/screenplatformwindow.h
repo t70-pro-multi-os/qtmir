@@ -55,6 +55,9 @@ public Q_SLOTS:
 
 private Q_SLOTS:
     void updateExpose();
+    // Drops the window's scene graph and Qt's GL context now, in the GL
+    // context that is still there (for a hidden window that kept them).
+    void releaseGraphics();
 
 private:
     void setPrimary(const bool primary);

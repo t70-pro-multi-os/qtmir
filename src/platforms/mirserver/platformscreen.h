@@ -132,6 +132,13 @@ protected:
     void setMirDisplayConfiguration(const mir::graphics::DisplayConfigurationOutput &, bool notify = true);
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
     void setMirDisplaySink(mir::graphics::GLRenderingProvider &, mir::graphics::DisplaySink *, mir::graphics::DisplaySyncGroup *);
+    // Mir's sink and group are gone (the output is off, or about to be
+    // matched again): nothing may be shown through them until the next
+    // setMirDisplaySink().
+    void forgetMirDisplaySink();
+    // The output surface, and with it the GL context Qt renders with,
+    // outlives Mir's sink: a hidden window may keep its scene graph.
+    bool keepsGraphicsWhenHidden() const { return m_sinkOnHardware; }
 #else
     void setMirDisplayBuffer(mir::graphics::DisplayBuffer *, mir::graphics::DisplaySyncGroup *);
 #endif
@@ -164,6 +171,8 @@ private:
     std::unique_ptr<mir::graphics::gl::OutputSurface> m_outputSurface;
     mir::graphics::DisplaySink *m_displaySink;
     mir::graphics::DisplaySink *m_lastDisplaySink = nullptr;
+    QSize m_outputSurfaceSize;
+    bool m_sinkOnHardware = false;
 #else
     mir::renderer::gl::RenderTarget *m_renderTarget;
 #endif
