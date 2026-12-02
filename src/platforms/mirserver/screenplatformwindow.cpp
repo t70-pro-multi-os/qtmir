@@ -149,11 +149,34 @@ void ScreenPlatformWindow::updateExpose()
     if (!quickWindow)
         return;
 
+    auto const platformScreen = static_cast<PlatformScreen *>(screen());
+    const bool keepGraphics = platformScreen && platformScreen->keepsGraphicsWhenHidden();
+
     auto renderer = QSGRenderLoop::instance();
     if (isExposed()) {
         renderer->show(quickWindow);
-        QWindowSystemInterface::handleExposeEvent(window(), geometry()); // else it won't redraw
+        if (keepGraphics) {
+            // Delivered now. An expose event left in the queue carries
+            // "exposed" from the moment it was made: when the display goes
+            // off again before the GUI thread reaches it (requests to turn
+            // the display on and off can come in a burst), Qt would start
+            // rendering to an output Mir has just switched off.
+            QWindowSystemInterface::handleExposeEvent<QWindowSystemInterface::SynchronousDelivery>(
+                window(), QRegion(geometry()));
+        } else {
+            QWindowSystemInterface::handleExposeEvent(window(), geometry()); // else it won't redraw
+        }
         requestActivateWindow();
+    } else if (keepGraphics) {
+        // Mir drives the display hardware: the context stays valid while the
+        // output is off (PlatformScreen::setMirDisplaySink), so the scene
+        // graph and the context stay too and the first frame after the
+        // display is on again is an ordinary one.
+        renderer->hide(quickWindow); // stops rendering now
+        // Qt's own "exposed" follows, so that nothing shows the window again
+        // behind our back.
+        QWindowSystemInterface::handleExposeEvent<QWindowSystemInterface::SynchronousDelivery>(
+            window(), QRegion());
     } else {
         // set to non-persistent so we re-create when exposed. // NICK - why?
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -164,6 +187,31 @@ void ScreenPlatformWindow::updateExpose()
         quickWindow->setPersistentSceneGraph(false);
         renderer->hide(quickWindow); // ExposeEvent will arrive too late, need to stop compositor immediately
     }
+}
+
+void ScreenPlatformWindow::releaseGraphics()
+{
+    auto quickWindow = qobject_cast<QQuickWindow *>(window());
+    if (!quickWindow)
+        return;
+    DEBUG_MSG << "()";
+
+    // Rendering is stopped when this is called (the window is hidden); with
+    // the two "persistent" settings off, releaseResources() has the render
+    // thread drop the nodes, the textures and the context, and waits for it.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    quickWindow->setPersistentGraphics(false);
+#else
+    quickWindow->setPersistentOpenGLContext(false);
+#endif
+    quickWindow->setPersistentSceneGraph(false);
+    quickWindow->releaseResources();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    quickWindow->setPersistentGraphics(true);
+#else
+    quickWindow->setPersistentOpenGLContext(true);
+#endif
+    quickWindow->setPersistentSceneGraph(true);
 }
 
 void ScreenPlatformWindow::setActive(bool active)
@@ -181,6 +229,10 @@ void ScreenPlatformWindow::setScreen(QPlatformScreen *newScreen)
 
     // Dis-associate the old screen
     if (screen()) {
+        // The other screen has an output surface, and a GL context, of its
+        // own: what the window kept in this one's is released first.
+        if (static_cast<PlatformScreen *>(screen())->keepsGraphicsWhenHidden() && !isExposed())
+            releaseGraphics();
         disconnect(static_cast<PlatformScreen *>(screen()), &PlatformScreen::primaryWindowChanged, this, 0);
         disconnect(static_cast<PlatformScreen *>(screen()), &PlatformScreen::activeChanged, this, 0);
         static_cast<PlatformScreen *>(screen())->removeWindow(this);
