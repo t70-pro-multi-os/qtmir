@@ -589,12 +589,17 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
         const float vDelta = mir_pointer_event_axis_value(pev, mir_pointer_axis_vscroll);
 
         auto buttons = getQtMouseButtonsfromMirPointerEvent(pev);
-        const ulong ts = timestamp.count();
         if (hDelta != 0 || vDelta != 0) {
             // QWheelEvent::DefaultDeltasPerStep = 120 but not defined on vivid
             const QPoint angleDelta(120 * hDelta, 120 * vDelta);
 
-            QWindowSystemInterface::handleWheelEvent(nullptr, ts, relative, absolute, QPoint(), angleDelta, modifiers, Qt::ScrollUpdate);
+            // Pointer events are not thread-safe with Qt6, so construct them on the GUI thread.
+            // Lomiri intercepts the event in InputDispatcherFilter.cpp before it reaches event().
+            QMetaObject::invokeMethod(this, [=, this]() {
+                QWheelEvent wheel(relative, absolute, QPoint(), angleDelta, buttons, modifiers, Qt::NoScrollPhase, false);
+                wheel.setTimestamp(timestamp.count());
+                QGuiApplication::sendEvent(this, &wheel);
+            }, Qt::QueuedConnection);
         }
 
         auto type = action == mir_pointer_action_motion ? QEvent::MouseMove
@@ -613,7 +618,14 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
         }
 
         m_buttons = buttons;
-        QWindowSystemInterface::handleMouseEvent(nullptr, ts, relative, absolute, buttons, button, type, modifiers);
+
+        // Pointer events are not thread-safe with Qt6, so construct them on the GUI thread.
+        // Lomiri intercepts the event in InputDispatcherFilter.cpp before it reaches event().
+        QMetaObject::invokeMethod(this, [=, this]() {
+            QMouseEvent mouseEvent(type, relative, absolute, button, buttons, modifiers);
+            mouseEvent.setTimestamp(timestamp.count());
+            QGuiApplication::sendEvent(this, &mouseEvent);
+        }, Qt::QueuedConnection);
         break;
     }
     default:
@@ -765,6 +777,39 @@ void QtEventFeeder::dispatchTouch(const MirTouchEvent *tev)
         touchPoints);
 
     tracepoint(qtmirserver, touchEventDispatch_end, std::chrono::nanoseconds(timestamp).count());
+}
+
+bool QtEventFeeder::event(QEvent *e)
+{
+    switch (e->type()) {
+    case QEvent::Wheel:
+    {
+        QWheelEvent* we = static_cast<QWheelEvent*>(e);
+        QWindowSystemInterface::handleWheelEvent(nullptr, we->timestamp(), we->position(), we->globalPosition(),
+                we->pixelDelta(), we->angleDelta(), we->modifiers(), Qt::ScrollUpdate);
+        return true;
+    } break;
+
+    case QEvent::MouseMove:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    {
+        QMouseEvent* me = static_cast<QMouseEvent*>(e);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        QWindowSystemInterface::handleMouseEvent(nullptr, me->timestamp(), me->position(), me->globalPosition(),
+                me->buttons(), Qt::NoButton, QEvent::None, me->modifiers());
+#else
+        QWindowSystemInterface::handleMouseEvent(nullptr, me->timestamp(), me->localPos(), me->globalPos(),
+                me->buttons(), Qt::NoButton, QEvent::None, me->modifiers());
+#endif
+        return true;
+    } break;
+
+    default:
+        break;
+    }
+
+    return QObject::event(e);
 }
 
 void QtEventFeeder::validateTouches(QWindow *window, ulong timestamp,
