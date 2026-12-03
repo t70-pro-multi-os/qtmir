@@ -593,9 +593,13 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
             // QWheelEvent::DefaultDeltasPerStep = 120 but not defined on vivid
             const QPoint angleDelta(120 * hDelta, 120 * vDelta);
 
-            auto wheel = new QWheelEvent(relative, absolute, QPoint(), angleDelta, buttons, modifiers, Qt::NoScrollPhase, false);
-            wheel->setTimestamp(timestamp.count());
-            QGuiApplication::postEvent(this, wheel);
+            // Pointer events are not thread-safe with Qt6, so construct them on the GUI thread.
+            // Lomiri intercepts the event in InputDispatcherFilter.cpp before it reaches event().
+            QMetaObject::invokeMethod(this, [=, this]() {
+                QWheelEvent wheel(relative, absolute, QPoint(), angleDelta, buttons, modifiers, Qt::NoScrollPhase, false);
+                wheel.setTimestamp(timestamp.count());
+                QGuiApplication::sendEvent(this, &wheel);
+            }, Qt::QueuedConnection);
         }
 
         auto type = action == mir_pointer_action_motion ? QEvent::MouseMove
@@ -614,9 +618,14 @@ void QtEventFeeder::dispatchPointer(const MirPointerEvent *pev)
         }
 
         m_buttons = buttons;
-        auto mouseEvent = new QMouseEvent(type, relative, absolute, button, buttons, modifiers);
-        mouseEvent->setTimestamp(timestamp.count());
-        QGuiApplication::postEvent(this, mouseEvent);
+
+        // Pointer events are not thread-safe with Qt6, so construct them on the GUI thread.
+        // Lomiri intercepts the event in InputDispatcherFilter.cpp before it reaches event().
+        QMetaObject::invokeMethod(this, [=, this]() {
+            QMouseEvent mouseEvent(type, relative, absolute, button, buttons, modifiers);
+            mouseEvent.setTimestamp(timestamp.count());
+            QGuiApplication::sendEvent(this, &mouseEvent);
+        }, Qt::QueuedConnection);
         break;
     }
     default:
