@@ -341,8 +341,12 @@ void MirBufferSGTexture::bind()
 #include "mirbuffersgtexture.h"
 
 // Mir
+#include <mir/version.h>
 #include <mir/geometry/size.h>
 #include <mir/graphics/platform.h>
+#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 31, 0)
+#include <mir/graphics/rendering_providers.h>
+#endif
 #include <mir/graphics/texture.h>
 #include <mir/graphics/drm_formats.h>
 

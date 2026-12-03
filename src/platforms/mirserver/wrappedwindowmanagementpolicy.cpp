@@ -287,7 +287,7 @@ namespace qtmir
     bool WindowManagementPolicy::handle_keyboard_event(const MirKeyboardEvent *event)
     {
         d->m_eventFeeder->dispatchKey(event);
-#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 0, 0)
+#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 0, 0) && MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 32, 0)
         // WORKAROUND
         // This tells Mir to deliver the key event directly to the currently active window.
         // What we actually want is to route the key press through Qt's event system.

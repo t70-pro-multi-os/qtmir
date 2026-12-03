@@ -31,6 +31,9 @@
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
 #include <mir/graphics/display_sink.h>
 #include <mir/graphics/platform.h>
+#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 31, 0)
+#include <mir/graphics/rendering_providers.h>
+#endif
 #else
 #include <mir/graphics/display_buffer.h>
 #endif

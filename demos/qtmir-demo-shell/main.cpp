@@ -169,6 +169,7 @@ struct DemoSessionAuthorizer : qtmir::SessionAuthorizer
         qDebug() << "OVERRIDE qtmir::SessionAuthorizer::connectionIsAllowed";
         return qtmir::SessionAuthorizer::connectionIsAllowed(creds);
     }
+#if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 29, 0)
     bool configureDisplayIsAllowed(miral::ApplicationCredentials const& creds) override
     {
         qDebug() << "OVERRIDE qtmir::SessionAuthorizer::configureDisplayIsAllowed";
@@ -184,6 +185,7 @@ struct DemoSessionAuthorizer : qtmir::SessionAuthorizer
         qDebug() << "OVERRIDE qtmir::SessionAuthorizer::screencastIsAllowed";
         return qtmir::SessionAuthorizer::screencastIsAllowed(creds);
     }
+#endif
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 0, 0)
     bool promptSessionIsAllowed(miral::ApplicationCredentials const& creds) override
     {
