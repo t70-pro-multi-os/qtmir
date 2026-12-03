@@ -76,6 +76,8 @@ public:
 
     bool dispatch(MirEvent const& event); // FIXME used only in tests
 
+    bool event(QEvent *event) Q_DECL_OVERRIDE;
+
 private:
     void validateTouches(QWindow *window, ulong timestamp, QList<QWindowSystemInterface::TouchPoint> &touchPoints);
     bool validateTouch(QWindowSystemInterface::TouchPoint &touchPoint);
