@@ -1,3 +1,18 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro13) unstable; urgency=medium
+
+  * With Mir 2, a MirSurface hands its client only the keys that the shell
+    makes (no timestamp, as InputEventGenerator::sendKeyTo() sends them),
+    such as Lomiri's Back button under an Android window. Mir gives each key
+    from an input device to the focused client itself, so a copy through Qt
+    would reach the client twice with mir2 patch 3004 (+t70pro13), which
+    passes on the keys handed to a surface. The condition is in one header,
+    devicekeys.h. A key from a device never has timestamp 0, a key that the
+    shell makes carries the time it is made, and a device key press still
+    brings Mir's keyboard focus to a window that has Qt's and is not
+    minimised.
+
+ -- lexia lim <limlexia@gmail.com>  Sat, 05 Dec 2026 02:12:23 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro12) unstable; urgency=medium
 
   * Video with Mir on the display hardware (graphics mode K). Nested in
