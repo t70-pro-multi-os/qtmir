@@ -135,7 +135,7 @@ TEST_F(QtEventFeederTest, GenerateMissingTouchEnd)
                                                                              IsPressed()))),_)).Times(1);
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0);
+    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev1 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(123), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -164,7 +164,7 @@ TEST_F(QtEventFeederTest, GenerateMissingTouchEnd)
     }
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0);
+    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev2 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(125), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -182,7 +182,7 @@ TEST_F(QtEventFeederTest, GenerateMissingTouchEnd2)
     setIrrelevantMockWindowSystemExpectations();
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0);
+    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev1 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(123), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -202,7 +202,7 @@ TEST_F(QtEventFeederTest, GenerateMissingTouchEnd2)
     setIrrelevantMockWindowSystemExpectations();
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(124), 0);
+    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(124), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev2 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(124), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -228,7 +228,7 @@ TEST_F(QtEventFeederTest, GenerateMissingTouchEnd2)
 
     // touch 0 disappeared and touch 2 got pressed
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev3 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0);
+    auto ev3 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev3 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(125), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -272,7 +272,7 @@ TEST_F(QtEventFeederTest, PressSameTouchTwice)
                                                                              IsPressed()))),_)).Times(1);
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0);
+    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev1 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(123), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -289,7 +289,7 @@ TEST_F(QtEventFeederTest, PressSameTouchTwice)
                                                              ),_)).Times(1);
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0);
+    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev2 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(123), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -305,7 +305,7 @@ TEST_F(QtEventFeederTest, TimestampInMilliseconds)
     setIrrelevantMockWindowSystemExpectations();
     EXPECT_CALL(*mockWindowSystem, handleTouchEvent(_,0,_,_,_)).Times(1);
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0);
+    auto ev1 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(123), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev1 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(123), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
@@ -315,7 +315,7 @@ TEST_F(QtEventFeederTest, TimestampInMilliseconds)
     setIrrelevantMockWindowSystemExpectations();
     EXPECT_CALL(*mockWindowSystem, handleTouchEvent(_,2,_,_,_)).Times(1);
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 17, 0)
-    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0);
+    auto ev2 = mev::make_touch_event(MirInputDeviceId(), std::chrono::milliseconds(125), 0, std::vector<mev::TouchContact>{});
 #else
     auto ev2 = mev::make_event(MirInputDeviceId(), std::chrono::milliseconds(125), std::vector<uint8_t>{} /* cookie */, 0);
 #endif
