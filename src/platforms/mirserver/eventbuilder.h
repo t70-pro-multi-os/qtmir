@@ -18,6 +18,8 @@
 #define QTMIR_EVENT_REGISTRY_H
 #include <miroil/event_builder.h>
 
+#include <chrono>
+
 #include <QtGlobal>
 #include <QHoverEvent>
 #include <QKeyEvent>
@@ -45,6 +47,15 @@ constexpr int penTouchId = 0x7ffffffe;
 class EventBuilder : public miroil::EventBuilder {
 public:
     static EventBuilder *instance();
+
+    /*
+        The Mir event time of a key that the shell makes (Qt timestamp 0): the
+        time it is made, on the clock of Mir's input events. Uncompressing a
+        timestamp of 0 would give the time of the first input event since the
+        start.
+     */
+    static std::chrono::nanoseconds shellKeyTime();
+
     EventBuilder();
     virtual ~EventBuilder();
 

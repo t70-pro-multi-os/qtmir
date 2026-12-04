@@ -720,6 +720,11 @@ void QtEventFeeder::dispatchKey(const MirKeyboardEvent *kev)
     auto iev = mir_keyboard_event_input_event(kev);
     auto timestamp = qtmir::compressTimestamp<qtmir::Timestamp>(
                 std::chrono::nanoseconds(mir_input_event_get_event_time(iev)));
+    // Never 0, which marks the keys the shell makes (MirSurface): the first
+    // input event since the start, and any within its millisecond, would
+    // have it.
+    if (timestamp.count() == 0)
+        timestamp = qtmir::Timestamp(1);
     EventBuilder::instance()->store(iev, timestamp.count());
 
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 15, 0)

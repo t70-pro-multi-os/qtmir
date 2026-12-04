@@ -15,6 +15,7 @@
  */
 
 #include "wrappedwindowmanagementpolicy.h"
+#include "devicekeys.h"
 
 #include <miroil/eventdispatch.h>
 
@@ -287,17 +288,16 @@ namespace qtmir
     bool WindowManagementPolicy::handle_keyboard_event(const MirKeyboardEvent *event)
     {
         d->m_eventFeeder->dispatchKey(event);
-#if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 0, 0) && MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 32, 0)
-        // WORKAROUND
-        // This tells Mir to deliver the key event directly to the currently active window.
-        // What we actually want is to route the key press through Qt's event system.
-        // That currently doesn't work because the function that is used in the MirSurfaceItem
-        // to hand key presses back to Mir (miroil::dispatch_input_event) is broken in Mir2.
-        // Upstream fix: https://github.com/canonical/mir/pull/5327
-        return false;
-#else
-        return true;
-#endif
+        // Qt gets every key, for the shell's own items. With Mir 2 before 2.32
+        // the key goes on to Mir as well (false), and Mir gives it to the
+        // focused client itself: MirSurface then hands its client only the
+        // keys that the shell makes, and Mir patch 3004 drops a key with an
+        // input device that comes back that way. With Mir 1, and from Mir 2.32
+        // on, where miroil::dispatch_input_event() delivers the keys that
+        // MirSurface hands back (https://github.com/canonical/mir/pull/5327),
+        // Qt delivers the key, through MirSurface. These change together
+        // (devicekeys.h).
+        return !mirDeliversDeviceKeys();
     }
 
     bool WindowManagementPolicy::handle_touch_event(const MirTouchEvent *event)

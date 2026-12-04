@@ -216,6 +216,11 @@ mir::EventUPtr EventBuilder::makeMirEvent(QWheelEvent *qtEvent)
 #endif
 }
 
+std::chrono::nanoseconds EventBuilder::shellKeyTime()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch());
+}
+
 mir::EventUPtr EventBuilder::makeMirEvent(QKeyEvent *qtEvent)
 {
     MirKeyboardAction action = mir_keyboard_action_down;
@@ -249,7 +254,10 @@ mir::EventUPtr EventBuilder::makeMirEvent(QKeyEvent *qtEvent)
         }
     }
 
-    return make_key_event(deviceId, uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(qtEvent->timestamp())),
+    auto const timestamp = qtEvent->timestamp() == 0
+        ? shellKeyTime()
+        : uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(qtEvent->timestamp()));
+    return make_key_event(deviceId, timestamp,
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 17, 0)
                           cookie,
 #endif

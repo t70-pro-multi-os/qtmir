@@ -22,6 +22,7 @@
 #include "surfacemanager.h"
 #include "timer.h"
 #include "timestamp.h"
+#include "devicekeys.h"
 #include "tracepoints.h"
 #include "application.h"
 
@@ -903,8 +904,29 @@ void MirSurface::wheelEvent(QWheelEvent *event)
     event->accept();
 }
 
+namespace {
+// keyGoesToClient() (devicekeys.h) for the Mir of this build. The keys that the
+// shell makes are those of InputEventGenerator::sendKeyTo().
+bool handedToClient(const QKeyEvent *qtEvent)
+{
+    return qtmir::keyGoesToClient(qtmir::mirDeliversDeviceKeys(), qtEvent->timestamp());
+}
+} // namespace
+
 void MirSurface::keyPressEvent(QKeyEvent *qtEvent)
 {
+    if (!handedToClient(qtEvent)) {
+        // The client has it from Mir. A press still brings Mir's keyboard
+        // focus to this window when it is elsewhere, as handing the key over
+        // does (deliverKeyboardEvent()); a minimised window stays as it is,
+        // which activate() would change. Not recorded as pressed: its
+        // release is not handed on either.
+        if (!qtEvent->isAutoRepeat() && !m_focused && m_state != Mir::MinimizedState && m_controller)
+            m_controller->activate(m_window);
+        qtEvent->accept();
+        return;
+    }
+
     {
         if (!qtEvent->isAutoRepeat()) {
             Q_ASSERT(!isKeyPressed(qtEvent->nativeScanCode()));
@@ -925,6 +947,11 @@ void MirSurface::keyPressEvent(QKeyEvent *qtEvent)
 
 void MirSurface::keyReleaseEvent(QKeyEvent *qtEvent)
 {
+    // The same rule as for the press, so that the release of a key from a
+    // device never takes the place of a shell key's.
+    if (!handedToClient(qtEvent))
+        return;
+
     if (isKeyPressed(qtEvent->nativeScanCode())) {
         forgetPressedKey(qtEvent->nativeScanCode());
         auto ev = EventBuilder::instance()->makeMirEvent(qtEvent);
@@ -1702,9 +1729,13 @@ void MirSurface::releaseAllPressedKeys()
     for (auto &pressedKey : m_pressedKeys) {
         auto deltaMs = (ulong)(msecsSinceReference() - pressedKey.msecsSinceReference);
         ulong timestamp = pressedKey.timestamp + deltaMs;
+        // A key that the shell made (Qt timestamp 0) is released now
+        auto const time = pressedKey.timestamp == 0
+            ? EventBuilder::shellKeyTime()
+            : uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(timestamp));
 
         auto ev = EventBuilder::instance()->make_key_event(pressedKey.deviceId,
-                uncompressTimestamp<qtmir::Timestamp>(qtmir::Timestamp(timestamp)),
+                time,
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 17, 0)
                 std::vector<uint8_t>{},
 #endif

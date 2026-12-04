@@ -27,6 +27,7 @@ struct MirEvent {}; // otherwise won't compile otherwise due to incomplete type
 
 // src/common
 #include "windowmodelnotifier.h"
+#include "devicekeys.h"
 
 // the test subject
 #include <QtMir/Application/mirsurface.h>
@@ -48,6 +49,7 @@ struct MirEvent {}; // otherwise won't compile otherwise due to incomplete type
 
 // mir
 #include <mir/scene/surface_creation_parameters.h>
+#include <mir_toolkit/events/input/keyboard_event.h>
 #include <mir/version.h>
 
 // miral
@@ -415,4 +417,97 @@ TEST_F(MirSurfaceTest, failedSurfaceCloseEventuallyDestroysSurface)
     // clean up
     surface.setLive(false);
     surface.unregisterView(view);
+}
+
+/*
+ * The rule for keys that reach a surface through Qt (devicekeys.h), for both
+ * kinds of Mir: while Mir gives the keys from devices to the client itself,
+ * only the keys that the shell makes (Qt timestamp 0) go on; otherwise every
+ * key does.
+ */
+TEST(DeviceKeysTest, keysThatGoOnToTheClient)
+{
+    EXPECT_TRUE(qtmir::keyGoesToClient(true, 0));
+    EXPECT_FALSE(qtmir::keyGoesToClient(true, 1));
+    EXPECT_FALSE(qtmir::keyGoesToClient(true, 1234));
+    EXPECT_TRUE(qtmir::keyGoesToClient(false, 0));
+    EXPECT_TRUE(qtmir::keyGoesToClient(false, 1234));
+}
+
+/*
+ * Test that MirSurface hands its client the keys of that rule, as Mir patch
+ * 3004 takes a shell key: no input device, a press and then its release, the
+ * key's scan code. This directory is built against Mir 1 only
+ * (tests/modules/CMakeLists.txt), so the branch below for a Mir that delivers
+ * the keys from devices itself runs only once it is built with WITH_MIR2.
+ */
+struct KeyRecordingController : public StubWindowModelController
+{
+    struct Key { MirInputDeviceId device; MirKeyboardAction action; int scanCode; };
+    std::vector<Key> keys;
+    int activations{0};
+
+    void deliverKeyboardEvent(const miral::Window &, const MirKeyboardEvent *event) override
+    {
+        keys.push_back({mir_input_event_get_device_id(mir_keyboard_event_input_event(event)),
+                        mir_keyboard_event_action(event),
+                        mir_keyboard_event_scan_code(event)});
+    }
+    void activate(const miral::Window &) override { activations++; }
+};
+
+namespace {
+void sendKey(qtmir::MirSurface &surface, QEvent::Type type, Qt::Key key, quint32 scanCode, quint32 keysym,
+             ulong timestamp, bool autoRepeat = false)
+{
+    QKeyEvent event(type, key, Qt::NoModifier, scanCode, keysym, 0, QString(), autoRepeat);
+    event.setTimestamp(timestamp);
+    if (type == QEvent::KeyPress)
+        surface.keyPressEvent(&event);
+    else
+        surface.keyReleaseEvent(&event);
+}
+} // namespace
+
+TEST_F(MirSurfaceTest, onlyKeysTheShellMakesGoThroughQtToTheClient)
+{
+    miral::Window mockWindow(stubSession, stubSurface);
+    ms::SurfaceCreationParameters spec;
+    miral::WindowInfo mockWindowInfo(mockWindow, spec);
+    KeyRecordingController controller;
+
+    qtmir::MirSurface surface(mockWindowInfo, &controller);
+
+    // A key from an input device: QtEventFeeder gave it a timestamp. Pressed,
+    // repeated, released.
+    sendKey(surface, QEvent::KeyPress, Qt::Key_A, 30 /* KEY_A */, 0x61 /* XKB_KEY_a */, 1234);
+    sendKey(surface, QEvent::KeyPress, Qt::Key_A, 30, 0x61, 1300, true);
+    sendKey(surface, QEvent::KeyRelease, Qt::Key_A, 30, 0x61, 1350);
+    if (qtmir::mirDeliversDeviceKeys()) {
+        EXPECT_TRUE(controller.keys.empty());
+        // The press brings Mir's focus to the window, as handing it over would.
+        EXPECT_EQ(controller.activations, 1);
+    } else {
+        ASSERT_EQ(controller.keys.size(), 3u);
+        EXPECT_EQ(controller.keys[0].action, mir_keyboard_action_down);
+        EXPECT_EQ(controller.keys[1].action, mir_keyboard_action_repeat);
+        EXPECT_EQ(controller.keys[2].action, mir_keyboard_action_up);
+        EXPECT_EQ(controller.activations, 0);
+    }
+    controller.keys.clear();
+    controller.activations = 0;
+
+    // A key the shell makes, as InputEventGenerator::sendKeyTo() does: no
+    // timestamp. Its press and its release go on, without an input device,
+    // which is what Mir patch 3004 takes.
+    sendKey(surface, QEvent::KeyPress, Qt::Key_Back, 158 /* KEY_BACK */, 0x1008ff26 /* XKB_KEY_XF86Back */, 0);
+    sendKey(surface, QEvent::KeyRelease, Qt::Key_Back, 158, 0x1008ff26, 0);
+    ASSERT_EQ(controller.keys.size(), 2u);
+    EXPECT_EQ(controller.keys[0].device, 0);
+    EXPECT_EQ(controller.keys[0].action, mir_keyboard_action_down);
+    EXPECT_EQ(controller.keys[0].scanCode, 158);
+    EXPECT_EQ(controller.keys[1].device, 0);
+    EXPECT_EQ(controller.keys[1].action, mir_keyboard_action_up);
+    EXPECT_EQ(controller.keys[1].scanCode, 158);
+    EXPECT_EQ(controller.activations, 0);
 }
