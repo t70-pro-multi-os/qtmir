@@ -1,3 +1,9 @@
+qtmir (0.7.2+t70pro15) unstable; urgency=medium
+
+  * Merge upstream main 8b6017c5d506.
+
+ -- lexia lim <limlexia@gmail.com>  Sat, 05 Dec 2026 21:48:05 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro14) unstable; urgency=medium
 
   * A buffer whose content its Wayland client turned or mirrored
