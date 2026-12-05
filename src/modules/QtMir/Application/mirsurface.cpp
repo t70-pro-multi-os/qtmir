@@ -82,6 +82,16 @@ qint64 msecsSinceReference()
     return elapsedTimer.msecsSinceReference();
 }
 
+// Where a renderable is drawn, from the surface's top left
+QRectF extentOf(mir::geometry::Rectangle const& streamPosition, mir::geometry::Point const& surfaceTopLeft)
+{
+    return QRectF(
+        streamPosition.left().as_int() - surfaceTopLeft.x.as_int(),
+        streamPosition.top().as_int() - surfaceTopLeft.y.as_int(),
+        streamPosition.size.width.as_int(),
+        streamPosition.size.height.as_int());
+}
+
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
 // The buffer transform of a renderable (a wl_surface's, which Mir gives each
 // renderable of a window: its own surface and every subsurface). Mir's mirror
@@ -105,16 +115,25 @@ BufferTransform transformOf(MirOrientation orientation, MirMirrorMode mirrorMode
     return transform;
 }
 
-// Mir creates a new buffer for every frame
+QRectF sourceOf(mir::geometry::RectangleD const& bounds, mir::geometry::Size const& bufferSize);
+
+// Mir creates a new buffer for every frame. The same buffer comes again when
+// its client commits only another buffer transform, viewport or scale: Mir
+// then submits it with another transform, part of the buffer, or size.
 bool renderableBufferChanged(const MirSurfaceInterface::SubSurfaceTextures &slots,
-                             const mir::graphics::RenderableList &renderables)
+                             const mir::graphics::RenderableList &renderables,
+                             mir::geometry::Point const& surfaceTopLeft)
 {
     for (size_t i = 0; i < renderables.size() && i < slots.size(); i++) {
         auto texture = qSharedPointerDynamicCast<MirBufferSGTexture>(slots[i].texture);
         if (!texture) continue;
-        if (texture->buffer() != renderables[i]->buffer()) return true;
-        // The same buffer, committed again with another buffer transform
+        auto const buffer = renderables[i]->buffer();
+        if (texture->buffer() != buffer) return true;
         if (slots[i].transform != transformOf(renderables[i]->orientation(), renderables[i]->mirror_mode()))
+            return true;
+        if (buffer && slots[i].source != sourceOf(renderables[i]->src_bounds(), buffer->size()))
+            return true;
+        if (slots[i].extent != extentOf(renderables[i]->screen_position(), surfaceTopLeft))
             return true;
     }
     return false;
@@ -564,7 +583,7 @@ bool MirSurface::updateTextureLocked(qintptr userId, OutputTextures &output)
 #if MIR_SERVER_VERSION < MIR_VERSION_NUMBER(2, 20, 0)
             (m_surface->buffers_ready_for_compositor((void*)userId) > 0
 #else
-            (renderableBufferChanged(output.slots, renderables)
+            (renderableBufferChanged(output.slots, renderables, m_surface->top_left())
 #endif
              || !primaryTexture() || !primaryTexture()->hasBuffer()
              // a subsurface appearing or disappearing must refresh even without a new buffer
@@ -575,14 +594,6 @@ bool MirSurface::updateTextureLocked(qintptr userId, OutputTextures &output)
         output.frameNumber++;
 
         auto const mirTopLeft = m_surface->top_left();
-        auto const extentOf = [&mirTopLeft](mir::geometry::Rectangle const& streamPosition) {
-            return QRectF(
-                streamPosition.left().as_int() - mirTopLeft.x.as_int(),
-                streamPosition.top().as_int() - mirTopLeft.y.as_int(),
-                streamPosition.size.width.as_int(),
-                streamPosition.size.height.as_int()
-            );
-        };
 
         for (size_t i = 0; i < renderables.size(); i++) {
             auto &slot = output.slots[i];
@@ -607,7 +618,7 @@ bool MirSurface::updateTextureLocked(qintptr userId, OutputTextures &output)
 #endif
             // Mir scales the buffer to this extent; use it, not the raw buffer size.
             texture->setTextureSize(sizeOf(renderables[i]->screen_position()));
-            slot.extent = extentOf(renderables[i]->screen_position());
+            slot.extent = extentOf(renderables[i]->screen_position(), mirTopLeft);
 
             if (i == 0) {
                 // Per-output copy; the mirror keeps windowExtents() as it was.
