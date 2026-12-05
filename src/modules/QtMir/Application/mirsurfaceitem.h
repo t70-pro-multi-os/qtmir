@@ -17,6 +17,7 @@
 #ifndef MIRSURFACEITEM_H
 #define MIRSURFACEITEM_H
 
+#include "buffertransform.h"
 #include "clientbufferpassthrough.h"
 #include <QRect>
 class QSGTexture;
@@ -98,7 +99,11 @@ public:
             Qt::TouchPointStates touchPointStates);
 #endif
 
-    struct TexturePlacement { QRectF targetRect; QRectF subSourceRect; };
+    // Where a buffer is drawn: targetRect in item coordinates, showing the
+    // part subSourceRect of its texture (normalised, of the buffer as it is
+    // stored) with the buffer's transform undone, so that the content is
+    // upright in targetRect.
+    struct TexturePlacement { QRectF targetRect; QRectF subSourceRect; BufferTransform transform{}; };
 #if QTMIR_CLIENT_BUFFER_PASSTHROUGH
     using PassThroughPlacement = qtmir::ClientBufferPassthrough::Placement;
     // Whether the window's sink can show a client buffer itself
@@ -120,7 +125,9 @@ public:
                                      PassThroughPlacement *out);
     // Where a buffer drawn at placement (targetRect in item coordinates, showing
     // subSourceRect of its texture) is in the window, for a sink that shows the
-    // buffer itself. itemToWindow maps item coordinates to window pixels. False
+    // buffer itself. itemToWindow maps item coordinates to window pixels. The
+    // placement's buffer transform and the item's own turn in the window give
+    // the sink's mirroring and rotation together. False
     // when the item is not upright or turned by quarter turns there (sheared,
     // or part way through a rotation), or shows nothing. With a windowSize
     // (pixels) the box is cut to the window, and the source with it; none

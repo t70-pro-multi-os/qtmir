@@ -18,6 +18,7 @@
 #define QTMIR_MIRSURFACEINTERFACE_H
 
 // Lomiri Shell API
+#include "buffertransform.h"
 #include <lomiri/shell/application/MirSurfaceInterface.h>
 
 #include "session_interface.h"
@@ -74,6 +75,10 @@ public:
         // coordinates: all of it, unless the client set a wp_viewport source
         // rectangle (a video decoder's buffer with padding rows, a cropped layer).
         QRectF source{0, 0, 1, 1};
+        // What the client did to the content of the buffer (its buffer
+        // transform); extent shows the content upright. source is a part of
+        // the buffer as it is stored.
+        BufferTransform transform;
     };
     using SubSurfaceTextures = std::vector<SubSurfaceTexture>;
 

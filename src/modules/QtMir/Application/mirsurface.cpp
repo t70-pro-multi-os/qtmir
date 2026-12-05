@@ -83,13 +83,39 @@ qint64 msecsSinceReference()
 }
 
 #if MIR_SERVER_VERSION >= MIR_VERSION_NUMBER(2, 20, 0)
+// The buffer transform of a renderable (a wl_surface's, which Mir gives each
+// renderable of a window: its own surface and every subsurface). Mir's mirror
+// mode comes before the turn; mirrored top to bottom is mirrored left to
+// right and turned half way round.
+BufferTransform transformOf(MirOrientation orientation, MirMirrorMode mirrorMode)
+{
+    BufferTransform transform;
+    switch (orientation) {
+    case mir_orientation_left:     transform.quarterTurns = 1; break;
+    case mir_orientation_inverted: transform.quarterTurns = 2; break;
+    case mir_orientation_right:    transform.quarterTurns = 3; break;
+    default:                       transform.quarterTurns = 0; break;
+    }
+    if (mirrorMode == mir_mirror_mode_horizontal) {
+        transform.mirrored = true;
+    } else if (mirrorMode == mir_mirror_mode_vertical) {
+        transform.mirrored = true;
+        transform.quarterTurns = (transform.quarterTurns + 2) & 3;
+    }
+    return transform;
+}
+
 // Mir creates a new buffer for every frame
 bool renderableBufferChanged(const MirSurfaceInterface::SubSurfaceTextures &slots,
                              const mir::graphics::RenderableList &renderables)
 {
     for (size_t i = 0; i < renderables.size() && i < slots.size(); i++) {
         auto texture = qSharedPointerDynamicCast<MirBufferSGTexture>(slots[i].texture);
-        if (texture && texture->buffer() != renderables[i]->buffer()) return true;
+        if (!texture) continue;
+        if (texture->buffer() != renderables[i]->buffer()) return true;
+        // The same buffer, committed again with another buffer transform
+        if (slots[i].transform != transformOf(renderables[i]->orientation(), renderables[i]->mirror_mode()))
+            return true;
     }
     return false;
 }
@@ -577,6 +603,7 @@ bool MirSurface::updateTextureLocked(qintptr userId, OutputTextures &output)
             slot.source = buffer
                 ? sourceOf(renderables[i]->src_bounds(), buffer->size())
                 : QRectF(0, 0, 1, 1);
+            slot.transform = transformOf(renderables[i]->orientation(), renderables[i]->mirror_mode());
 #endif
             // Mir scales the buffer to this extent; use it, not the raw buffer size.
             texture->setTextureSize(sizeOf(renderables[i]->screen_position()));

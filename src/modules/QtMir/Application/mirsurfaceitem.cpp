@@ -48,6 +48,7 @@
 #endif
 #include <QTimer>
 #include <QSGTexture>
+#include <QSGTextureMaterial>
 #include <QSGMaterial>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
@@ -94,6 +95,67 @@ QSGDefaultInternalImageNode *createImageNode(QQuickWindow *window)
     node->setVerticalWrapMode(QSGTexture::ClampToEdge);
     return node;
 }
+
+// A textured rectangle (a triangle strip of four TexturedPoint2D vertices)
+// that shows the part `source` of a buffer upright in `target`: each corner
+// of target samples the corner of source that the buffer's transform put there.
+void updateTransformedRectGeometry(QSGGeometry *geometry, const QRectF &target, const QRectF &source,
+                                   const BufferTransform &transform)
+{
+    const auto corners = transform.textureCorners(source);
+    QSGGeometry::TexturedPoint2D *v = geometry->vertexDataAsTexturedPoint2D();
+    v[0].set(target.left(), target.top(), corners[0].x(), corners[0].y());
+    v[1].set(target.left(), target.bottom(), corners[2].x(), corners[2].y());
+    v[2].set(target.right(), target.top(), corners[1].x(), corners[1].y());
+    v[3].set(target.right(), target.bottom(), corners[3].x(), corners[3].y());
+}
+
+/*
+ * A client buffer whose content its client turned or mirrored (a buffer
+ * transform other than normal: Android layers that Waydroid hands over as
+ * they are, a camera's or a video decoder's frames), in an ordinary RGBA
+ * texture. The default image node draws a texture upright only; this one
+ * gives each corner its texture coordinates.
+ */
+class TransformedImageNode : public QSGGeometryNode
+{
+public:
+    TransformedImageNode() :
+        m_geometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 4)
+    {
+        m_geometry.setDrawingMode(QSGGeometry::DrawTriangleStrip);
+        setGeometry(&m_geometry);
+        setMaterial(&m_material);
+        setOpaqueMaterial(&m_opaqueMaterial);
+        for (QSGOpaqueTextureMaterial *material : {&m_opaqueMaterial, static_cast<QSGOpaqueTextureMaterial *>(&m_material)}) {
+            material->setMipmapFiltering(QSGTexture::None);
+            material->setHorizontalWrapMode(QSGTexture::ClampToEdge);
+            material->setVerticalWrapMode(QSGTexture::ClampToEdge);
+        }
+    }
+
+    // target in item coordinates; source in the texture's normalised coordinates
+    void set(QSGTexture *texture, const QRectF &target, const QRectF &source,
+             const BufferTransform &transform, bool linear)
+    {
+        updateTransformedRectGeometry(&m_geometry, target, source, transform);
+        markDirty(QSGNode::DirtyGeometry);
+        const QSGTexture::Filtering filtering = linear ? QSGTexture::Linear : QSGTexture::Nearest;
+        for (QSGOpaqueTextureMaterial *material : {&m_opaqueMaterial, static_cast<QSGOpaqueTextureMaterial *>(&m_material)}) {
+            material->setTexture(texture);
+            material->setFiltering(filtering);
+        }
+        // The scene graph draws the opaque material while the node is fully
+        // opaque: only for a texture without alpha
+        setOpaqueMaterial(texture->hasAlphaChannel() ? nullptr : &m_opaqueMaterial);
+        markDirty(QSGNode::DirtyMaterial);
+    }
+
+private:
+    QSGGeometry m_geometry;
+    QSGTextureMaterial m_material;
+    QSGOpaqueTextureMaterial m_opaqueMaterial;
+};
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 /*
@@ -252,10 +314,12 @@ public:
     }
 
     // target in item coordinates; source in the texture's normalised
-    // coordinates, as QSGDefaultInternalImageNode's sub source rect
-    void set(MirBufferSGTexture *texture, const QRectF &target, const QRectF &source, bool linear)
+    // coordinates, as QSGDefaultInternalImageNode's sub source rect; the
+    // content of the buffer is drawn upright in target
+    void set(MirBufferSGTexture *texture, const QRectF &target, const QRectF &source,
+             const BufferTransform &transform, bool linear)
     {
-        QSGGeometry::updateTexturedRectGeometry(&m_geometry, target, source);
+        updateTransformedRectGeometry(&m_geometry, target, source, transform);
         markDirty(QSGNode::DirtyGeometry);
         m_material.texture = texture;
         m_material.textureId = texture->externalTextureId();
@@ -730,9 +794,12 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             continue;
         }
         const QRectF shown = placement.subSourceRect;
-        if (sub.source != wholeTexture) {
-            // The client shows a part of its buffer in the extent (wp_viewport)
-            const QRectF &part = placement.subSourceRect;
+        placement.transform = sub.transform;
+        if (sub.source != wholeTexture || !sub.transform.upright()) {
+            // The client shows a part of its buffer in the extent (wp_viewport),
+            // or turned or mirrored the content (buffer transform): the part
+            // the item shows of the extent, as it lies in the buffer
+            const QRectF part = sub.transform.toBuffer(placement.subSourceRect);
             placement.subSourceRect = QRectF(sub.source.x() + part.x() * sub.source.width(),
                                              sub.source.y() + part.y() * sub.source.height(),
                                              part.width() * sub.source.width(),
@@ -810,10 +877,25 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
                 external = new ExternalImageNode;
                 replace(child, external);
             }
-            external->set(mirTexture, p.placement.targetRect, p.placement.subSourceRect, smooth());
+            external->set(mirTexture, p.placement.targetRect, p.placement.subSourceRect,
+                          p.placement.transform, smooth());
             continue;
         }
 #endif
+        if (!p.placement.transform.upright()) {
+            // Turned or mirrored by its client: drawn upright
+            auto *transformed = dynamic_cast<TransformedImageNode*>(child);
+            if (transformed) {
+                child = child->nextSibling();
+            } else {
+                transformed = new TransformedImageNode;
+                replace(child, transformed);
+            }
+            // texture is kept alive by m_subSurfaceTextures below
+            transformed->set(p.texture, p.placement.targetRect, p.placement.subSourceRect,
+                             p.placement.transform, smooth());
+            continue;
+        }
         auto *node = dynamic_cast<QSGDefaultInternalImageNode*>(child);
         if (node) {
             if (frameAdvanced) {
@@ -869,14 +951,19 @@ bool MirSurfaceItem::passThroughPlacement(const TexturePlacement &placement,
     // A sink that only shows whole upright buffers (the host compositor,
     // nested): exactly what a sink is given without placements. The
     // buffer goes there when the item shows all of what the client shows,
-    // upright, and the sink scales the whole buffer into that box, also
+    // unturned, and the sink scales the whole buffer into that box, also
     // when it is partly outside the window. A source rectangle of the
     // client's is not said (the sink has no word for it) and does not keep
     // the buffer from being handed on; the box is rounded by corner and
     // size, not by its two corners, as pass_below() without placements has it.
+    //
+    // When the sink cannot place a turned or mirrored protected buffer (its
+    // buffer transform, or rows the other way up), the buffer is passed as
+    // stored: visible, its orientation possibly wrong, instead of drawn
+    // black. A turn of the item's own still keeps it from that sink.
     PassThroughPlacement whole;
-    if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown}, bufferSize, itemToWindow,
-                                     QSize(), &whole)
+    if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown, BufferTransform{}},
+                                     bufferSize, itemToWindow, QSize(), &whole)
             || !whole.plain())
         return false;
     QRectF const box = itemToWindow.mapRect(placement.targetRect);
@@ -897,10 +984,13 @@ bool MirSurfaceItem::computePassThroughPlacement(const TexturePlacement &placeme
     if (!out || rect.isEmpty() || bufferSize.isEmpty() || !itemToWindow.isAffine())
         return false;
 
-    // Where the texture's axes point in the window: x along u, y along v
-    const QPointF topLeft = itemToWindow.map(rect.topLeft());
-    const QPointF u = itemToWindow.map(rect.topRight()) - topLeft;
-    const QPointF v = itemToWindow.map(rect.bottomLeft()) - topLeft;
+    // Where the texture's axes point in the window: x along u, y along v.
+    // In the item they run from the corner of rect that shows the top left
+    // of the buffer's part, as its client turned or mirrored the content.
+    const auto axes = placement.transform.bufferAxes(rect);
+    const QPointF topLeft = itemToWindow.map(axes[0]);
+    const QPointF u = itemToWindow.map(axes[1]) - topLeft;
+    const QPointF v = itemToWindow.map(axes[2]) - topLeft;
     // Within a hundredth of a pixel of an axis
     auto const none = [](qreal length) { return qAbs(length) < 0.01; };
 
@@ -938,14 +1028,18 @@ bool MirSurfaceItem::computePassThroughPlacement(const TexturePlacement &placeme
             return false;
         if (visible != box) {
             // Cut to the window; the source loses the same share on the
-            // edges that lie there (rect's axes are the source's)
+            // edges that lie there (rect's edges are the source's, as the
+            // buffer's transform lays them)
             const QRectF shown = itemToWindow.inverted().mapRect(visible) & rect;
             if (shown.isEmpty())
                 return false;
-            source = QRectF(source.x() + (shown.x() - rect.x()) / rect.width() * source.width(),
-                            source.y() + (shown.y() - rect.y()) / rect.height() * source.height(),
-                            shown.width() / rect.width() * source.width(),
-                            shown.height() / rect.height() * source.height());
+            const QRectF kept = placement.transform.toBuffer(
+                QRectF((shown.x() - rect.x()) / rect.width(), (shown.y() - rect.y()) / rect.height(),
+                       shown.width() / rect.width(), shown.height() / rect.height()));
+            source = QRectF(source.x() + kept.x() * source.width(),
+                            source.y() + kept.y() * source.height(),
+                            kept.width() * source.width(),
+                            kept.height() * source.height());
             box = visible;
         }
     }

@@ -1205,6 +1205,352 @@ TEST_F(ExternalImages, TurnedWithTheShell)
     expectPixel(image, 156, 80, 0, 0, 255, 255);
 }
 
+/*
+ * Buffers whose content the client turned or mirrored (a buffer transform):
+ * the item shows the content upright in the surface's extent.
+ */
+
+namespace {
+
+// As Mir's texture of a wl_shm or RGBA EGL buffer: GL_TEXTURE_2D, 2x2 texels,
+// the top row first
+class PlainTexture : public mg::gl::Texture
+{
+public:
+    using Texel = std::array<GLubyte, 4>;
+
+    PlainTexture(Texel topLeft, Texel topRight, Texel bottomLeft, Texel bottomRight)
+    {
+        QOpenGLFunctions *const f = QOpenGLContext::currentContext()->functions();
+        std::vector<GLubyte> pixels;
+        for (auto const &texel : {topLeft, topRight, bottomLeft, bottomRight})
+            pixels.insert(pixels.end(), texel.begin(), texel.end());
+        f->glGenTextures(1, &m_id);
+        f->glBindTexture(GL_TEXTURE_2D, m_id);
+        f->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        f->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        f->glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    ~PlainTexture() override
+    {
+        if (auto *const context = QOpenGLContext::currentContext())
+            context->functions()->glDeleteTextures(1, &m_id);
+    }
+
+    mg::gl::Program const &shader(mg::gl::ProgramFactory &) const override
+    {
+        throw std::logic_error{"Mir's renderer is not here"};
+    }
+    Layout layout() const override { return Layout::TopRowFirst; }
+    void bind() override { QOpenGLContext::currentContext()->functions()->glBindTexture(GL_TEXTURE_2D, m_id); }
+    auto tex_id() const -> GLuint override { return m_id; }
+    void add_syncpoint() override {}
+
+private:
+    GLuint m_id{0};
+};
+
+// A client's RGB buffer, as far as qtmir looks at one
+class PlainBuffer : public mg::Buffer, public mg::NativeBufferBase
+{
+public:
+    auto id() const -> mg::BufferID override { return mg::BufferID{3}; }
+    auto size() const -> mir::geometry::Size override { return {2, 2}; }
+    auto pixel_format() const -> MirPixelFormat override { return mir_pixel_format_xrgb_8888; }
+    auto native_buffer_base() -> mg::NativeBufferBase* override { return this; }
+    auto map_readable() const -> std::unique_ptr<mir::renderer::software::Mapping<std::byte const>> override
+    {
+        throw std::logic_error{"not mapped here"};
+    }
+};
+
+struct Colour { int r, g, b; };
+Colour const red{255, 0, 0}, green{0, 255, 0}, white{255, 255, 255}, yellow{255, 255, 0};
+
+struct ShownTransform
+{
+    char const *name;
+    BufferTransform transform;
+    // What the item shows at its top left, top right, bottom left and bottom
+    // right of a buffer that is red, green / white, yellow as it is stored
+    Colour shown[4];
+};
+
+// The content turned counter-clockwise by 90 degrees has its top left at the
+// buffer's bottom left: the item shows the buffer turned back, clockwise
+ShownTransform const shownTransforms[] = {
+    {"normal",      {false, 0}, {red, green, white, yellow}},
+    {"90",          {false, 1}, {white, red, yellow, green}},
+    {"180",         {false, 2}, {yellow, white, green, red}},
+    {"270",         {false, 3}, {green, yellow, red, white}},
+    {"flipped",     {true, 0},  {green, red, yellow, white}},
+    {"flipped 90",  {true, 1},  {red, white, green, yellow}},
+    {"flipped 180", {true, 2},  {white, yellow, red, green}},
+    {"flipped 270", {true, 3},  {yellow, green, white, red}},
+};
+
+class TransformedBuffers : public ProtectedContent
+{
+protected:
+    void TearDown() override
+    {
+        if (window)
+            context.makeCurrent(&surface);
+        ProtectedContent::TearDown();
+        if (window.isNull() && context.isValid() && context.makeCurrent(&surface)) {
+            textures.texture.reset();
+            context.doneCurrent();
+        }
+    }
+
+    // In the surface's place: an RGB buffer of four texels, red and green
+    // over white and yellow
+    void showPlain()
+    {
+        context.makeCurrent(&surface);
+        textures.texture = std::make_shared<PlainTexture>(
+            PlainTexture::Texel{255, 0, 0, 255}, PlainTexture::Texel{0, 255, 0, 255},
+            PlainTexture::Texel{255, 255, 255, 255}, PlainTexture::Texel{255, 255, 0, 255});
+        plain = std::make_shared<PlainBuffer>();
+        auto *const sgTexture = new MirBufferSGTexture;
+        sgTexture->setBuffer(plain, textures);
+        sgTexture->setTextureSize(QSize(160, 90));
+        mirSurface.slots[0].texture = QSharedPointer<QSGTexture>(sgTexture);
+        // Texel edges are at the middle of the item: no filtering across them
+        item->setSmooth(false);
+    }
+
+    void expectColour(QImage const &image, int x, int y, Colour const &colour)
+    {
+        expectPixel(image, x, y, colour.r, colour.g, colour.b, 255);
+    }
+
+    OneTexture textures;
+    std::shared_ptr<PlainBuffer> plain;
+};
+
+} // namespace
+
+// The item is at (40,30), 160x90: its quarters are 80x45
+
+TEST_F(TransformedBuffers, AnRgbBufferIsShownUprightForEveryTransform)
+{
+    showPlain();
+    for (auto const &c : shownTransforms) {
+        SCOPED_TRACE(c.name);
+        mirSurface.slots[0].transform = c.transform;
+
+        QImage const image = frame(nullptr);
+        expectColour(image, 80, 52, c.shown[0]);
+        expectColour(image, 160, 52, c.shown[1]);
+        expectColour(image, 80, 97, c.shown[2]);
+        expectColour(image, 160, 97, c.shown[3]);
+        // Right up to the item's edges, and nothing beyond them
+        expectColour(image, 41, 31, c.shown[0]);
+        expectColour(image, 198, 118, c.shown[3]);
+        expectPixel(image, 38, 75, 0, 0, 255, 255);
+        expectPixel(image, 202, 75, 0, 0, 255, 255);
+        expectPixel(image, 120, 28, 0, 0, 255, 255);
+        expectPixel(image, 120, 122, 0, 0, 255, 255);
+    }
+}
+
+TEST_F(TransformedBuffers, TheClientsSourceRectangleIsAPartOfTheBufferAsItIsStored)
+{
+    showPlain();
+    // wp_viewport: the left half of the buffer (red over white), whose
+    // content was turned by 90 degrees: white on the left, red on the right
+    mirSurface.slots[0].source = QRectF(0, 0, 0.5, 1);
+    mirSurface.slots[0].transform = BufferTransform{false, 1};
+
+    QImage image = frame(nullptr);
+    expectColour(image, 80, 52, white);
+    expectColour(image, 80, 97, white);
+    expectColour(image, 160, 52, red);
+    expectColour(image, 160, 97, red);
+
+    // Turned by 270 degrees, the top half of the buffer (red, green) is
+    // green over red
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 0.5);
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+
+    image = frame(nullptr);
+    expectColour(image, 80, 52, green);
+    expectColour(image, 160, 52, green);
+    expectColour(image, 80, 97, red);
+    expectColour(image, 160, 97, red);
+}
+
+TEST_F(TransformedBuffers, CroppedByItsItem)
+{
+    showPlain();
+    // The item shows the left half of the extent, at the same scale. Content
+    // turned by 90 degrees: the left half of the content is the lower half
+    // of the buffer, its top at the buffer's left (white over yellow)
+    mirSurface.slots[0].transform = BufferTransform{false, 1};
+    item->setFillMode(MirSurfaceItem::PadOrCrop);
+    item->setSize(QSizeF(80, 90));
+
+    QImage const image = frame(nullptr);
+    expectColour(image, 60, 52, white);
+    expectColour(image, 100, 52, white);
+    expectColour(image, 60, 97, yellow);
+    expectColour(image, 100, 97, yellow);
+    expectPixel(image, 124, 75, 0, 0, 255, 255);
+}
+
+TEST_F(TransformedBuffers, FadesWithItsWindow)
+{
+    showPlain();
+    mirSurface.slots[0].transform = BufferTransform{false, 1};
+    turner->setOpacity(0.5);
+
+    QImage const image = frame(nullptr);
+    // White and red, half over the blue background
+    expectPixel(image, 80, 52, 128, 128, 255, 255);
+    expectPixel(image, 160, 52, 128, 0, 128, 255);
+}
+
+TEST_F(TransformedBuffers, TurnedWithTheShellAsWell)
+{
+    showPlain();
+    // Content turned by 270 degrees (shown: green, yellow over red, white),
+    // in an item the shell turned a quarter clockwise about the window's
+    // centre (160,120): x 160..250, y 0..160. The item's top left is now at
+    // the top right
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+    turner->setRotation(90);
+
+    QImage const image = frame(nullptr);
+    expectColour(image, 227, 40, green);
+    expectColour(image, 227, 120, yellow);
+    expectColour(image, 182, 40, red);
+    expectColour(image, 182, 120, white);
+}
+
+TEST_F(TransformedBuffers, BackToTheDefaultNodeWhenTheTransformGoes)
+{
+    showPlain();
+    mirSurface.slots[0].transform = BufferTransform{false, 2};
+    QImage image = frame(nullptr);
+    expectColour(image, 80, 52, yellow);
+
+    mirSurface.slots[0].transform = BufferTransform{};
+    image = frame(nullptr);
+    expectColour(image, 80, 52, red);
+    expectColour(image, 160, 97, yellow);
+}
+
+TEST_F(ExternalImages, TurnedByItsClient)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+
+    // Rows of red, green, white and nothing. Content turned by 90 degrees:
+    // the buffer's bottom row is the left column of the picture (four
+    // columns of 40 pixels)
+    mirSurface.slots[0].transform = BufferTransform{false, 1};
+    QImage image = frame(nullptr);
+    expectPixel(image, 60, 75, 0, 0, 0, 0);
+    expectPixel(image, 100, 75, 255, 255, 255, 255);
+    expectPixel(image, 140, 75, 0, 255, 0, 255);
+    expectPixel(image, 180, 75, 255, 0, 0, 255);
+    expectPixel(image, 180, 32, 255, 0, 0, 255);
+    expectPixel(image, 180, 118, 255, 0, 0, 255);
+    EXPECT_EQ(0, texture->boundForMirsShader);
+
+    // By 270 degrees: the buffer's top row is the left column
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+    image = frame(nullptr);
+    expectPixel(image, 60, 75, 255, 0, 0, 255);
+    expectPixel(image, 100, 75, 0, 255, 0, 255);
+    expectPixel(image, 140, 75, 255, 255, 255, 255);
+    expectPixel(image, 180, 75, 0, 0, 0, 0);
+
+    // Half way round: the rows from the bottom up (22.5 pixels each)
+    mirSurface.slots[0].transform = BufferTransform{false, 2};
+    image = frame(nullptr);
+    expectPixel(image, 120, 41, 0, 0, 0, 0);
+    expectPixel(image, 120, 63, 255, 255, 255, 255);
+    expectPixel(image, 120, 86, 0, 255, 0, 255);
+    expectPixel(image, 120, 108, 255, 0, 0, 255);
+
+    // Mirrored left to right and turned by 90 degrees: the top row is the
+    // left column, as when turned by 270 degrees (the rows have one colour)
+    mirSurface.slots[0].transform = BufferTransform{true, 1};
+    image = frame(nullptr);
+    expectPixel(image, 60, 75, 255, 0, 0, 255);
+    expectPixel(image, 180, 75, 0, 0, 0, 0);
+}
+
+TEST_F(ExternalImages, TurnedByItsClientWithASourceRectangle)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    // wp_viewport: the top two of the four rows (a decoder's picture without
+    // its padding rows), content turned by 270 degrees: red on the left,
+    // green on the right
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 0.5);
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+
+    QImage const image = frame(nullptr);
+    expectPixel(image, 45, 75, 255, 0, 0, 255);
+    expectPixel(image, 115, 75, 255, 0, 0, 255);
+    expectPixel(image, 125, 75, 0, 255, 0, 255);
+    expectPixel(image, 195, 75, 0, 255, 0, 255);
+}
+
+TEST_F(ProtectedContent, TurnedByItsClientGoesAsItIsStoredToASinkThatOnlyShowsUprightBuffers)
+{
+    // That sink cannot turn it back: it shows the buffer as it is stored, in
+    // the item's box, rather than nothing at all
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    bool hears = false;
+    QImage const image = frame(&elements, &hears);
+
+    expectPixel(image, 120, 75, 0, 0, 0, 0);
+    EXPECT_TRUE(hears);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(buffer, elements[0].buffer);
+    EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+}
+
+TEST_F(ProtectedContent, TurnedByItsClientGoesToASinkThatCanPlace)
+{
+    ClientBufferPassthrough::instance().setCanPlace(window.data(), true);
+    // Content turned by 270 degrees in its buffer (a decoder's frames for a
+    // display held the other way): the sink turns the buffer by 270 degrees
+    // clockwise, in the item's own box
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+
+    std::vector<ClientBufferPassthrough::Element> elements;
+    std::vector<ClientBufferPassthrough::Placement> placements;
+    QImage const image = frame(&elements, &placements, nullptr);
+
+    expectPixel(image, 120, 75, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(QRect(40, 30, 160, 90), placements[0].position);
+    EXPECT_EQ(270, placements[0].rotation);
+    EXPECT_FALSE(placements[0].mirrored);
+    EXPECT_TRUE(placements[0].source.isEmpty());
+
+    // The shell turned a quarter clockwise as well: upright again, and the
+    // sink is given the buffer as it is
+    turner->setRotation(90);
+    frame(&elements, &placements, nullptr);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(QRect(160, 0, 90, 160), placements[0].position);
+    EXPECT_EQ(0, placements[0].rotation);
+    EXPECT_FALSE(placements[0].mirrored);
+    EXPECT_TRUE(placements[0].plain());
+}
+
 #endif // QTMIR_TEST_EXTERNAL_IMAGES
 
 #endif // QTMIR_CLIENT_BUFFER_PASSTHROUGH && Qt 5
