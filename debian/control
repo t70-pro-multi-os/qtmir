@@ -22,9 +22,9 @@ Build-Depends: cmake,
                libmircommon-dev (>= 2.25),
                libmircore-dev (>= 2.25),
                libmiroil-dev (>= 2.25),
-               libmirserver-dev (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+               libmirserver-dev (>= 2.28.0-2ubports1+t70pro15),
                libmirserver-internal-dev (>= 2.28),
-               libmirwayland-dev (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+               libmirwayland-dev (>= 2.28.0-2ubports1+t70pro15),
 # this should actually be a dependency of libmir1wayland-dev:
                libwayland-dev,
                libmtdev-dev,
@@ -133,8 +133,8 @@ Architecture: linux-any
 Multi-Arch: same
 Depends: ${misc:Depends},
          ${shlibs:Depends},
-         libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-         libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+         libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+         libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Recommends: lomiri-platformtheme,
 Description: Qt platform abstraction (QPA) plugin for a Mir server
  QtMir is a set of Qt5 components to enable one to write a Mir server with Qt.
@@ -167,8 +167,8 @@ Multi-Arch: same
 Pre-Depends: ${misc:Pre-Depends}
 Depends: ${misc:Depends},
       ${shlibs:Depends},
-      libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-      libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+      libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+      libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Description: QtMir server API shared library (Mir 2)
  QtMir is a set of Qt5 components to enable one to write a Mir server with Qt.
  It contains a QPA (Qt Platform Abstraction) plugin which creates and manages
@@ -184,8 +184,8 @@ Depends: qtmir-qt5-mir2 (= ${binary:Version}),
          qtmir-common (= ${source:Version}),
          ${misc:Depends},
          ${shlibs:Depends},
-         libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-         libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+         libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+         libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Conflicts: qml-module-qtmir0.1,
 Replaces: qml-module-qtmir0.1,
 Provides: lomiri-application-impl-${LomiriShellAppApiVersion},
@@ -205,8 +205,8 @@ Architecture: linux-any
 Multi-Arch: same
 Depends: ${misc:Depends},
          ${shlibs:Depends},
-         libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-         libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+         libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+         libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Description: Qt platform abstraction (QPA) plugin for a Mir server
  QtMir is a set of components to enable one to write a Mir server with Qt.
  It contains a QPA (Qt Platform Abstraction) plugin which creates and manages
@@ -237,8 +237,8 @@ Architecture: linux-any
 Multi-Arch: same
 Depends: ${misc:Depends},
          ${shlibs:Depends},
-         libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-         libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+         libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+         libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Description: QtMir server API shared library (Qt 6, Mir 2)
  QtMir is a set of components to enable one to write a Mir server with Qt.
  It contains a QPA (Qt Platform Abstraction) plugin which creates and manages
@@ -253,8 +253,8 @@ Depends: qtmir-qt6-mir2 (= ${binary:Version}),
          qtmir-common (= ${source:Version}),
          ${misc:Depends},
          ${shlibs:Depends},
-         libmirserver67 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
-         libmirwayland6 (>= 2.28.0-2ubports1+0~20261127142639.7+ubports26.04.1~1.gbpbb509f+t70pro14),
+         libmirserver67 (>= 2.28.0-2ubports1+t70pro15),
+         libmirwayland6 (>= 2.28.0-2ubports1+t70pro15),
 Provides: lomiri-application-impl-${LomiriShellAppApiVersion},
 Description: Qt/QML module for Lomiri specific Mir APIs (Qt 6, Mir 2)
  QtMir is a set of components to enable one to write a Mir server with Qt.
