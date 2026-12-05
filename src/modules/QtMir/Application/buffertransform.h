@@ -49,6 +49,15 @@ struct BufferTransform
     }
     bool operator!=(const BufferTransform &other) const { return !(*this == other); }
 
+    // This transform for a texture whose rows are the other way up (Mir's
+    // Texture::Layout::TopRowFirst): the texture row of every point of the
+    // buffer is the opposite one. Mirrored top to bottom after the turn is
+    // mirrored left to right before the opposite turn and half a turn.
+    BufferTransform withRowsInverted() const
+    {
+        return BufferTransform{!mirrored, (2 - quarterTurns) & 3};
+    }
+
     // Where a point of the upright content is in the buffer. Both in unit
     // squares: (0,0) the top left, (1,1) the bottom right.
     QPointF toBuffer(const QPointF &shown) const

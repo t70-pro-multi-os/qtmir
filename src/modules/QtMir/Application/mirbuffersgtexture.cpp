@@ -297,6 +297,11 @@ bool MirBufferSGTexture::isProtected() const
     return false;
 }
 
+bool MirBufferSGTexture::rowsInverted() const
+{
+    return false;
+}
+
 void MirBufferSGTexture::bindExternal()
 {
 }
@@ -473,6 +478,11 @@ bool MirBufferSGTexture::externalImageOnly() const
 bool MirBufferSGTexture::isProtected() const
 {
     return m_protected;
+}
+
+bool MirBufferSGTexture::rowsInverted() const
+{
+    return m_mirTexture && m_mirTexture->layout() == mir::graphics::gl::Texture::Layout::TopRowFirst;
 }
 
 void MirBufferSGTexture::bindExternal()

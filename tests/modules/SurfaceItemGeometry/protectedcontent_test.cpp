@@ -974,7 +974,7 @@ public:
     {
         throw std::logic_error{"Mir's renderer is not here"};
     }
-    Layout layout() const override { return Layout::TopRowFirst; }
+    Layout layout() const override { return rowLayout; }
     // What DMABufTex does: the external target. Not for a sampler2D.
     void bind() override
     {
@@ -994,6 +994,9 @@ public:
 
     int boundForMirsShader{0};
     int boundExternal{0};
+    // Layout::GL: texture row 0 is the top row of the picture, as for every
+    // buffer without the y_invert flag
+    Layout rowLayout{Layout::GL};
 
 private:
     static constexpr GLenum externalTarget{0x8D65};     // GL_TEXTURE_EXTERNAL_OES
@@ -1024,7 +1027,7 @@ public:
     auto format() const -> mg::DRMFormat override { return mg::DRMFormat{m_fourcc}; }
     auto modifier() const -> std::optional<uint64_t> override { return std::nullopt; }
     auto planes() const -> std::vector<PlaneDescriptor> const& override { return m_planes; }
-    auto layout() const -> mg::gl::Texture::Layout override { return mg::gl::Texture::Layout::TopRowFirst; }
+    auto layout() const -> mg::gl::Texture::Layout override { return mg::gl::Texture::Layout::GL; }
 
 private:
     QSize const m_size;
@@ -1219,7 +1222,8 @@ class PlainTexture : public mg::gl::Texture
 public:
     using Texel = std::array<GLubyte, 4>;
 
-    PlainTexture(Texel topLeft, Texel topRight, Texel bottomLeft, Texel bottomRight)
+    PlainTexture(Texel topLeft, Texel topRight, Texel bottomLeft, Texel bottomRight, Layout rowLayout = Layout::GL)
+        : m_layout(rowLayout)
     {
         QOpenGLFunctions *const f = QOpenGLContext::currentContext()->functions();
         std::vector<GLubyte> pixels;
@@ -1243,13 +1247,14 @@ public:
     {
         throw std::logic_error{"Mir's renderer is not here"};
     }
-    Layout layout() const override { return Layout::TopRowFirst; }
+    Layout layout() const override { return m_layout; }
     void bind() override { QOpenGLContext::currentContext()->functions()->glBindTexture(GL_TEXTURE_2D, m_id); }
     auto tex_id() const -> GLuint override { return m_id; }
     void add_syncpoint() override {}
 
 private:
     GLuint m_id{0};
+    Layout const m_layout;
 };
 
 // A client's RGB buffer, as far as qtmir looks at one
@@ -1306,13 +1311,16 @@ protected:
     }
 
     // In the surface's place: an RGB buffer of four texels, red and green
-    // over white and yellow
-    void showPlain()
+    // over white and yellow. With rowsInverted, as a buffer with the y_invert
+    // flag holds that picture: its rows the other way up in the texture.
+    void showPlain(bool rowsInverted = false)
     {
         context.makeCurrent(&surface);
-        textures.texture = std::make_shared<PlainTexture>(
-            PlainTexture::Texel{255, 0, 0, 255}, PlainTexture::Texel{0, 255, 0, 255},
-            PlainTexture::Texel{255, 255, 255, 255}, PlainTexture::Texel{255, 255, 0, 255});
+        PlainTexture::Texel const red{255, 0, 0, 255}, green{0, 255, 0, 255};
+        PlainTexture::Texel const white{255, 255, 255, 255}, yellow{255, 255, 0, 255};
+        textures.texture = rowsInverted
+            ? std::make_shared<PlainTexture>(white, yellow, red, green, mg::gl::Texture::Layout::TopRowFirst)
+            : std::make_shared<PlainTexture>(red, green, white, yellow);
         plain = std::make_shared<PlainBuffer>();
         auto *const sgTexture = new MirBufferSGTexture;
         sgTexture->setBuffer(plain, textures);
@@ -1355,6 +1363,43 @@ TEST_F(TransformedBuffers, AnRgbBufferIsShownUprightForEveryTransform)
         expectPixel(image, 120, 28, 0, 0, 255, 255);
         expectPixel(image, 120, 122, 0, 0, 255, 255);
     }
+}
+
+TEST_F(TransformedBuffers, ATextureWithItsRowsTheOtherWayUpShowsTheSamePicture)
+{
+    showPlain(true);
+    for (auto const &c : shownTransforms) {
+        SCOPED_TRACE(c.name);
+        mirSurface.slots[0].transform = c.transform;
+
+        QImage const image = frame(nullptr);
+        expectColour(image, 80, 52, c.shown[0]);
+        expectColour(image, 160, 52, c.shown[1]);
+        expectColour(image, 80, 97, c.shown[2]);
+        expectColour(image, 160, 97, c.shown[3]);
+    }
+}
+
+TEST_F(TransformedBuffers, TheSourceRectangleOfATextureWithItsRowsTheOtherWayUp)
+{
+    showPlain(true);
+    // wp_viewport: the top half of the picture (red, green), upright
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 0.5);
+
+    QImage image = frame(nullptr);
+    expectColour(image, 80, 52, red);
+    expectColour(image, 160, 52, green);
+    expectColour(image, 80, 97, red);
+    expectColour(image, 160, 97, green);
+
+    // The same half, its content turned by 270 degrees: green over red
+    mirSurface.slots[0].transform = BufferTransform{false, 3};
+
+    image = frame(nullptr);
+    expectColour(image, 80, 52, green);
+    expectColour(image, 160, 52, green);
+    expectColour(image, 80, 97, red);
+    expectColour(image, 160, 97, red);
 }
 
 TEST_F(TransformedBuffers, TheClientsSourceRectangleIsAPartOfTheBufferAsItIsStored)
@@ -1484,6 +1529,28 @@ TEST_F(ExternalImages, TurnedByItsClient)
     image = frame(nullptr);
     expectPixel(image, 60, 75, 255, 0, 0, 255);
     expectPixel(image, 180, 75, 0, 0, 0, 0);
+}
+
+TEST_F(ExternalImages, OneWithItsRowsTheOtherWayUp)
+{
+    std::string whyNot;
+    if (!show(fourccNV12, &whyNot))
+        GTEST_SKIP() << whyNot;
+    // The texture's rows are red, green, white and nothing from row 0 on;
+    // with the y_invert flag row 0 is the bottom of the picture
+    texture->rowLayout = mg::gl::Texture::Layout::TopRowFirst;
+
+    QImage image = frame(nullptr);
+    expectPixel(image, 120, 41, 0, 0, 0, 0);
+    expectPixel(image, 120, 63, 255, 255, 255, 255);
+    expectPixel(image, 120, 86, 0, 255, 0, 255);
+    expectPixel(image, 120, 108, 255, 0, 0, 255);
+
+    // wp_viewport: the top half of the picture, which is nothing over white
+    mirSurface.slots[0].source = QRectF(0, 0, 1, 0.5);
+    image = frame(nullptr);
+    expectPixel(image, 120, 52, 0, 0, 0, 0);
+    expectPixel(image, 120, 97, 255, 255, 255, 255);
 }
 
 TEST_F(ExternalImages, TurnedByItsClientWithASourceRectangle)

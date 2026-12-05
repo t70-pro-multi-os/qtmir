@@ -474,6 +474,22 @@ TEST(BufferTransformGeometry, APartOfTheContentIsMappedIntoTheBuffer)
     }
 }
 
+TEST(BufferTransformGeometry, WithRowsInvertedEveryPointIsInTheOppositeRow)
+{
+    const QPointF points[] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}, {0.1, 0.2}, {0.7, 0.4}};
+    for (auto const &c : transformCases) {
+        const BufferTransform inverted = c.transform.withRowsInverted();
+        for (auto const &point : points) {
+            const QPointF stored = c.transform.toBuffer(point);
+            const QPointF inTexture = inverted.toBuffer(point);
+            EXPECT_NEAR(inTexture.x(), stored.x(), tolerance) << c.name;
+            EXPECT_NEAR(inTexture.y(), 1 - stored.y(), tolerance) << c.name;
+        }
+        // Twice is the transform itself
+        EXPECT_TRUE(inverted.withRowsInverted() == c.transform) << c.name;
+    }
+}
+
 TEST(BufferTransformGeometry, TheBufferAxesStartWhereItsTopLeftIsShown)
 {
     const QRectF target(10, 20, 300, 400);

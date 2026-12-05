@@ -74,6 +74,10 @@ public:
     // sampled, and there may be no GL texture for it at all. hasBuffer() is
     // true all the same; bind() and textureId() are not to be used.
     bool isProtected() const;
+    // Whether the rows of the texture are the other way up from an ordinary
+    // buffer's (Mir's Texture::Layout::TopRowFirst: a linux-dmabuf with the
+    // y_invert flag): texture row 0 is then the bottom row of the picture.
+    bool rowsInverted() const;
     // Binds it to GL_TEXTURE_EXTERNAL_OES on the active unit, in place of bind()
     void bindExternal();
     GLuint externalTextureId() const;

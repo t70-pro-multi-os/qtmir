@@ -794,16 +794,26 @@ QSGNode *MirSurfaceItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *
             continue;
         }
         const QRectF shown = placement.subSourceRect;
-        placement.transform = sub.transform;
-        if (sub.source != wholeTexture || !sub.transform.upright()) {
+        BufferTransform transform = sub.transform;
+        QRectF source = sub.source;
+        auto *const mirBuffer = dynamic_cast<MirBufferSGTexture*>(sub.texture.data());
+        if (mirBuffer && mirBuffer->rowsInverted()) {
+            // The rows of this texture are the other way up: the client's
+            // part of the buffer and the way the content lies in it, in
+            // texture rows
+            transform = transform.withRowsInverted();
+            source = QRectF(source.x(), 1 - source.y() - source.height(), source.width(), source.height());
+        }
+        placement.transform = transform;
+        if (source != wholeTexture || !transform.upright()) {
             // The client shows a part of its buffer in the extent (wp_viewport),
             // or turned or mirrored the content (buffer transform): the part
             // the item shows of the extent, as it lies in the buffer
-            const QRectF part = sub.transform.toBuffer(placement.subSourceRect);
-            placement.subSourceRect = QRectF(sub.source.x() + part.x() * sub.source.width(),
-                                             sub.source.y() + part.y() * sub.source.height(),
-                                             part.width() * sub.source.width(),
-                                             part.height() * sub.source.height());
+            const QRectF part = transform.toBuffer(placement.subSourceRect);
+            placement.subSourceRect = QRectF(source.x() + part.x() * source.width(),
+                                             source.y() + part.y() * source.height(),
+                                             part.width() * source.width(),
+                                             part.height() * source.height());
         }
         painted.push_back({sub.texture.data(), placement, shown});
     }
