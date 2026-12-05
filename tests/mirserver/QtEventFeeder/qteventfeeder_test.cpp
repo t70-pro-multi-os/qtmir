@@ -91,7 +91,10 @@ void QtEventFeederTest::SetUp()
 
     qtEventFeeder = new QtEventFeeder(mockWindowSystem);
 
-    ASSERT_TRUE(mockWindowSystem->m_devices.count() == 1);
+    // The touch screen's device, and the pen's own, through which the tip of
+    // a pen touches
+    ASSERT_TRUE(mockWindowSystem->m_devices.count() == 2);
+    ASSERT_EQ(mockWindowSystem->m_devices[1]->name(), QStringLiteral("qtmir-pen"));
 
     int argc = 0;
     char **argv = nullptr;
