@@ -1,3 +1,38 @@
+qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro14) unstable; urgency=medium
+
+  * A buffer whose content its Wayland client turned or mirrored
+    (wl_surface.set_buffer_transform: Android layers that Waydroid hands
+    over as they are, a video decoder's or a camera's frames while the
+    display is turned) is drawn upright in its surface's extent, for all
+    eight transforms. Mir gives each renderable of a window its own
+    transform (mir2 patch 4017); MirSurfaceItem drew every buffer as it is
+    stored. RGBA textures with a transform get a node that sets the texture
+    coordinates of each corner, and the node for external images (YUV
+    buffers) does the same; the item's cropping and a wp_viewport source
+    rectangle are taken in the buffer as it is stored. A protected buffer
+    goes to a sink that places buffers with the buffer transform and the
+    item's own turn as one rotation and mirroring; a sink that shows only
+    whole upright buffers is given a turned one as it is stored (its
+    orientation possibly wrong) rather than nothing.
+  * A texture whose rows are the other way up (a linux-dmabuf with the
+    y_invert flag) is drawn upright, as Mir's own renderer draws it, also
+    turned and with a source rectangle; it was drawn upside down.
+  * A texture slot is refreshed when Mir submits the same buffer again with
+    another part of it shown or another place or size (a commit of only a
+    wp_viewport, transform or scale, a subsurface moved); the slot kept the
+    old crop and size until a new buffer came.
+  * Built against the Mir that gives each renderable its buffer transform
+    and an extent with the transform undone, libmirserver-dev and
+    libmirwayland-dev of its +t70pro14 or later, and the packages for Mir 2
+    (the server libraries, the QPA plugins, the QML modules) depend on
+    libmirserver67 and libmirwayland6 of that revision or later.
+  * Tests: the transform arithmetic, the sink's placement with a buffer
+    transform, and what the item draws for turned and mirrored RGBA,
+    external and protected buffers and for textures whose rows are the
+    other way up (rendered).
+
+ -- lexia lim <limlexia@gmail.com>  Sat, 05 Dec 2026 21:08:29 +0900
+
 qtmir (0.7.2+0~20261128191006.97+ubports26.04.1~1.gbp325ac7+t70pro13) unstable; urgency=medium
 
   * With Mir 2, a MirSurface hands its client only the keys that the shell
