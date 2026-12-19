@@ -968,14 +968,18 @@ bool MirSurfaceItem::passThroughPlacement(const TexturePlacement &placement,
     // size, not by its two corners, as pass_below() without placements has it.
     //
     // When the sink cannot place a turned or mirrored protected buffer (its
-    // buffer transform, or rows the other way up), the buffer is passed as
-    // stored: visible, its orientation possibly wrong, instead of drawn
-    // black. A turn of the item's own still keeps it from that sink.
+    // buffer transform, or rows the other way up), pass the buffer as stored,
+    // scaled into the item's box. Try the combined transform first: the
+    // item may already compensate for the client's transform.
     PassThroughPlacement whole;
-    if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown, BufferTransform{}},
+    if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown, placement.transform},
                                      bufferSize, itemToWindow, QSize(), &whole)
-            || !whole.plain())
-        return false;
+            || !whole.plain()) {
+        if (!computePassThroughPlacement(TexturePlacement{placement.targetRect, shown, BufferTransform{}},
+                                         bufferSize, itemToWindow, QSize(), &whole)
+                || !whole.plain())
+            return false;
+    }
     QRectF const box = itemToWindow.mapRect(placement.targetRect);
     whole.position = QRect(qRound(box.x()), qRound(box.y()), qRound(box.width()), qRound(box.height()));
     if (whole.position.isEmpty())

@@ -1586,6 +1586,15 @@ TEST_F(ProtectedContent, TurnedByItsClientGoesAsItIsStoredToASinkThatOnlyShowsUp
     ASSERT_EQ(1u, elements.size());
     EXPECT_EQ(buffer, elements[0].buffer);
     EXPECT_EQ((mir::geometry::Rectangle{{40, 30}, {160, 90}}), elements[0].position);
+
+    // The whole-buffer sink can still show it when the two turns cancel.
+    clientPosted = false;
+    turner->setRotation(90);
+    QImage const upright = frame(&elements);
+    expectPixel(upright, 205, 80, 0, 0, 0, 0);
+    ASSERT_EQ(1u, elements.size());
+    EXPECT_EQ(buffer, elements[0].buffer);
+    EXPECT_EQ((mir::geometry::Rectangle{{160, 0}, {90, 160}}), elements[0].position);
 }
 
 TEST_F(ProtectedContent, TurnedByItsClientGoesToASinkThatCanPlace)

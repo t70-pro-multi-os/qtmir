@@ -1,3 +1,12 @@
+qtmir (0.7.2+t70pro16) unstable; urgency=medium
+
+  * A protected buffer that its client turned is passed whole to a sink
+    that only shows whole upright buffers (the host compositor, nested)
+    when the item's own rotation undoes the client's turn: the combined
+    transform is tried first, then the buffer as stored, as before.
+
+ -- lexia lim <limlexia@gmail.com>  Sun, 20 Dec 2026 00:25:34 +0900
+
 qtmir (0.7.2+t70pro15) unstable; urgency=medium
 
   * Merge upstream main 8b6017c5d506.
